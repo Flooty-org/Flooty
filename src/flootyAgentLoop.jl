@@ -804,7 +804,7 @@ function flushThinking!(ctx::LoopContext)
     shown = stripProviderMarkup(text; keep_whitespace = true)
     if !isempty(shown)
         pushAgentEventToWindow(activeTerminalUiWebview(),
-                               AgentThinkingEvent(sessionIdFor(ctx.sess), String(shown)))
+                               AgentThinkingDeltaEvent(sessionIdFor(ctx.sess), String(shown)))
     end
     return length(text)
 end
@@ -2106,9 +2106,11 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                 shown = stripProviderMarkup(thinking)      # never show a provider's call syntax
                 if !isempty(shown)
                     ev = AgentThinkingEvent(sessionIdFor(ctx.sess), String(shown))
-                    # Streamed live already -> the page has it; never push twice.
-                    ctx.streamedThinking ||
-                        pushAgentEventToWindow(activeTerminalUiWebview(), ev)
+                    # ALWAYS push the authoritative full reasoning: the live
+                    # streamed bubble is REPLACED with it (in pushChat), so a
+                    # dropped/truncated stream delta can never leave the UI with
+                    # an incomplete thinking block.
+                    pushAgentEventToWindow(activeTerminalUiWebview(), ev)
                     recordAgentEvent!(ctx.conv, ev)
                 end
             end

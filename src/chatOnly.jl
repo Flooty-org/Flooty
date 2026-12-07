@@ -201,7 +201,7 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                 shown = stripProviderMarkup(thinkPending[]; keep_whitespace = true)
                 isempty(shown) && (thinkPending[] = ""; return 0)
                 wv === nothing || pushAgentEventToWindow(wv,
-                    AgentThinkingEvent(sess.id, shown))
+                    AgentThinkingDeltaEvent(sess.id, shown))
                 n = length(shown)
                 thinkPending[] = ""
                 thinkFlushedAt[] = time()
@@ -267,7 +267,7 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
             flushThinkingBuf()
             flushContentBuf()
             thinking = strip(extractThinking(reply))
-            if !isempty(thinking) && !thinkingSeen[]
+            if !isempty(thinking)
                 thinkingSeen[] = true
                 wv === nothing || pushAgentEventToWindow(wv,
                     AgentThinkingEvent(sess.id, thinking))
@@ -298,7 +298,7 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                 reply = _offthread(() -> fn(retry))
                 flushContentBuf()
                 thinking = strip(extractThinking(reply))
-                if !isempty(thinking) && !thinkingSeen[]
+                if !isempty(thinking)
                     thinkingSeen[] = true
                     wv === nothing || pushAgentEventToWindow(wv,
                         AgentThinkingEvent(sess.id, thinking))

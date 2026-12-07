@@ -67,18 +67,22 @@ function _core_default_actor()
     end
     try
         ensureCoreNode!()
-        local_models = [m for m in coreModels()
-                        if String(get(m, "backend", "")) == "local" &&
-                           !isempty(String(get(m, "name", "")))]
-        # A node may expose decision/speech/vision models too. Prefer models
-        # explicitly tagged `chat`; untagged models behave as chat.
-        chat_models = [m for m in local_models
-                       if isempty(String[String(r) for r in get(m, "roles", String[])]) ||
-                          "chat" in String[String(r) for r in get(m, "roles", String[])]]
-        isempty(chat_models) && (chat_models = local_models)
-        isempty(chat_models) && return nothing
-        locals = String[String(get(m, "name", "")) for m in chat_models]
-        return first(sort!(locals))
+        models = coreModels()
+        role_ok = m -> isempty(String[String(r) for r in get(m, "roles", String[])]) ||
+                       "chat" in String[String(r) for r in get(m, "roles", String[])]
+        named = m -> !isempty(String(get(m, "name", "")))
+        # Flooty-first: PREFER peer/P2P chat models (the remote GPUs), then fall
+        # back to models the local Hub serves, then to the process default.
+        remote = [m for m in models
+                  if String(get(m, "backend", "")) == "remote" && role_ok(m) && named(m)]
+        localm = [m for m in models
+                  if String(get(m, "backend", "")) == "local" && role_ok(m) && named(m)]
+        chosen = !isempty(remote) ? remote : localm
+        isempty(chosen) && return nothing
+        names = String[String(get(m, "name", "")) for m in chosen]
+        # Prefer the current daily-driver family when present.
+        q = findfirst(n -> occursin("qwen4", n), names)
+        return q === nothing ? first(sort!(names)) : names[q]
     catch err
         @debug "_core_default_actor failed" exception = err
         return nothing
@@ -113,12 +117,29 @@ function agentApp(; cmd::Cmd = DEFAULT_CMD,
                              String(ENV["FLOOTY_REASONING_FIELD"]) :
                              DEFAULT_REASONING_FIELD,
             maxOutputTokens = something(tryparse(Int, get(ENV, "FLOOTY_MAX_OUTPUT_TOKENS", "")),
-                                       actor === nothing ? DEFAULT_MAX_OUTPUT_TOKENS :
-                                                           HUB_MAX_OUTPUT_TOKENS),
+                                       HUB_MAX_OUTPUT_TOKENS),
         )
     else
-        AGENT_CONFIG[] = defaultAgentModelConfig()
+        # NO hidden fallback: never silently default to a cloud provider
+        # (Poolside/OpenRouter/Chutes). The actor stays explicitly UNSELECTED —
+        # empty model and empty base URL — until a P2P/Hub model appears, at
+        # which point `adoptP2PDefault!` pins it. Sending with no model fails
+        # loudly instead of quietly calling (and billing) a cloud endpoint.
+        AGENT_CONFIG[] = AgentModelConfig(
+            baseUrl = "",
+            actorModel = "",
+            monitorModel = "",
+            decisionModel = "",
+            apiKey = "",
+            reasoningField = DEFAULT_REASONING_FIELD,
+            maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+        )
     end
+    # P2P is the only automatic default and peers can join/leave at any time:
+    # make sure the node is up, then keep the model list live (adopt a peer
+    # model when one appears, and re-render the pickers on membership changes).
+    try ensureCoreNode!() catch end
+    try startPeerModelWatcher!() catch end
     dir = sessionsDir === nothing ? nothing : String(sessionsDir)
     enableConversationPersistence!(dir)
     # The event journal is the durable half of the store: every recorded turn also
@@ -229,6 +250,7 @@ main() = runAgentApp()
 """
 CLI entry point (same shape as `flootytui`'s):
 
+    flooty-workspace [options] ["<instruction>"]
     julia -m Flooty [options] ["<instruction>"]
     julia --project=. agentUi.jl [timeoutS] ["<instruction>"]
 
@@ -236,6 +258,15 @@ Bare invocation LAUNCHES the app: every option is optional, and only an explicit
 `--help`/`-h` prints usage.
 """
 function (@main)(args)
+    world = "--world" in args
+    world && filter!(x -> x != "--world", args)
+    if world
+        try
+            Base.require(@__MODULE__, :FlootyWorld)
+        catch err
+            @warn "FlootyWorld not available" exception = err
+        end
+    end
     opts = try
         agentCliArgs(String.(args))
     catch err
@@ -294,10 +325,11 @@ end
 
 "Print the app's usage block."
 function printAgentUsage()
-    println("Flooty terminal agent")
+    println("Flooty Workspace terminal agent")
     println()
     println("Usage:")
-    println("  Julia app:  julia -m Flooty [options] [\"<instruction>\"]")
+    println("  Julia app:  flooty-workspace [options] [\"<instruction>\"]")
+    println("              julia -m Flooty [options] [\"<instruction>\"]")
     println("  Checkout:   julia --project=. agentUi.jl [timeoutS] [\"<instruction>\"]")
     println("  Function:   using Flooty; Flooty.runAgentApp(task = \"...\")")
     println()
@@ -312,7 +344,7 @@ end
 
 "Report a bad command line on stderr, then the usage block."
 function agentUsage(message::AbstractString)
-    println(stderr, "flooty: ", message)
+    println(stderr, "flooty-workspace: ", message)
     println(stderr)
     printAgentUsage()
     return nothing

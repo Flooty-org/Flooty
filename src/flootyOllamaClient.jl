@@ -1640,25 +1640,17 @@ function peerAgentModels(; refresh::Bool = false)::Vector{String}
         (copy(PEER_MODELS_CACHE[]), isempty(PEER_MODELS_CACHE[]) ? Inf :
                                       time() - PEER_MODELS_AT[])
     end
-    if !(refresh || isempty(cached) || age > PEER_MODELS_TTL)
-        return cached
+    if refresh || isempty(cached) || age > PEER_MODELS_TTL
+        # NEVER block the caller: bindings run on the UI/main thread, so a
+        # synchronous node/HTTP fetch here freezes the window. Kick a background
+        # refresh and return whatever we already have (the page retries).
+        try
+            refreshPeerModels!()
+        catch err
+            @debug "peerAgentModels: refresh kick failed" exception = err
+        end
     end
-    # Cache cold/stale: fetch synchronously so the picker reflects peers that
-    # joined since the last refresh. The core model list is a local call (instant
-    # for the embedded node), and returning a stale EMPTY list here is what made
-    # remote models "inconsistent".
-    models = try
-        corePeerModels()
-    catch err
-        @debug "peerAgentModels: node query failed" exception = err
-        String[]
-    end
-    list = sort!(unique!(["llamacpp:" * m for m in models]))
-    lock(PEER_MODELS_LOCK) do
-        PEER_MODELS_CACHE[] = list
-        PEER_MODELS_AT[] = time()
-    end
-    return list
+    return cached
 end
 
 """

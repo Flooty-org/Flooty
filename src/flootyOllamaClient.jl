@@ -1309,6 +1309,24 @@ end
 # reasoning model's longest pause, and bytes arriving keep the stream alive.
 const STREAM_READ_TIMEOUT_S = 45.0
 
+# Run a blocking model call on a WORKER thread and `fetch` it. `fetch` suspends
+# the calling (often UI/main) task and yields to the event loop, so a long
+# generation (remote 35B can take a minute) no longer freezes the window. UI
+# updates from the worker go through `Webviews.dispatch` (posts to the main
+# thread), which is thread-safe. Preserves the original exception type.
+function _offthread(f::Function)
+    Threads.nthreads() <= 1 && return f()
+    t = Threads.@spawn f()
+    try
+        return fetch(t)
+    catch err
+        if err isa TaskFailedException && err.task.exception isa Exception
+            throw(err.task.exception)
+        end
+        rethrow()
+    end
+end
+
 function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                           messages::Vector{OllamaMessage};
                           temperature::Real = 0.2, apiKey::AbstractString = "",

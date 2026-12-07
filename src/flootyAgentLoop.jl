@@ -76,8 +76,14 @@ and nothing else (no markdown fence):
 {"action":"closeSplit"}                              close the child pane(s) when done
 {"action":"compact"}                                 fold older turns away (context nearly full)
 {"action":"wait","seconds":<n>}                      let output settle (<=5)
+{"action":"workspaceList"}                          list folder ids + read/write/execute permission
+{"action":"workspaceRead","folder_id":"<uuid>","path":"<relative-or-absolute-inside-folder>"}   read a file (read permission)
+{"action":"workspaceWrite","folder_id":"<uuid>","path":"<relative-or-absolute-inside-folder>","content":"<text>"}   write a file (write permission)
+{"action":"workspaceSearch","query":"<substring>","folder_id":"<uuid-optional>"}   search files (read permission)
+{"action":"mcp","tool":"mcp_<server>__<tool>","arguments":{...}}   call an MCP tool (Blender, etc.)
 {"action":"feedback","title":"<t>","body":"<b>","kind":"info|warn|interrupt"}
 {"action":"done","summary":"<what was accomplished>"}
+WORKSPACE ROOT: the root follows the terminal cwd until your FIRST prompt. On that first prompt the current directory is pinned as the root. After pinning, do not move the root; if you need another directory, request it and it will appear in the workspace attention pane for human approval.
 CONTEXT BUDGET: each turn's status line reports the estimated context usage
 (`ctx 12.3k/1M (1%)`). Near the window limit the loop compacts automatically by
 folding older turns into a digest; you can ask for that early with
@@ -664,7 +670,42 @@ struct WaitAction        <: AbstractAction; seconds::Float64; end
 struct InterruptAction   <: AbstractAction; reason::String; end
 struct FeedbackAction    <: AbstractAction; title::String; body::String; kind::String; end
 struct DoneAction        <: AbstractAction; summary::String; end
+struct WorkspaceListAction <: AbstractAction; end
+struct WorkspaceReadAction <: AbstractAction
+    folder_id::String
+    path::String
+end
+struct WorkspaceWriteAction <: AbstractAction
+    folder_id::String
+    path::String
+    content::String
+end
+struct WorkspaceSearchAction <: AbstractAction
+    query::String
+    folder_id::Union{Nothing,String}
+end
+struct MCPAction <: AbstractAction
+    tool::String
+    arguments::Dict{String,Any}
+end
 struct UnknownAction     <: AbstractAction; kind::String; end
+
+function _mcp_arguments(obj)
+    args = get(obj, "arguments", get(obj, "args", Dict{String,Any}()))
+    args isa JSON.Object ? Dict{String,Any}(String(k) => v for (k, v) in args) : Dict{String,Any}()
+end
+
+function mcpToolsSystemMessage()
+    defs = try FlootyMCP.mcp_tool_definitions() catch; return "" end
+    isempty(defs) && return ""
+    lines = String[]
+    for def in defs
+        params = join(["$(p.name):$(p.param_type)" for p in def.parameters], ", ")
+        push!(lines, "- $(def.name): $(def.description) args=[$params]")
+    end
+    return "MCP TOOLS (call with {\"action\":\"mcp\",\"tool\":\"...\",\"arguments\":{...}}):\n" *
+           join(lines, "\n")
+end
 
 "Parse the model's action object into a concrete `AbstractAction`."
 function parseAction(obj)::AbstractAction
@@ -686,6 +727,17 @@ function parseAction(obj)::AbstractAction
                                                 getstr(obj, "body"),
                                                 getstr(obj, "kind", "info"))
     kind == "done" && return DoneAction(getstr(obj, "summary"))
+    kind == "workspaceList" && return WorkspaceListAction()
+    kind == "workspaceRead" && return WorkspaceReadAction(
+        getstr(obj, "folder_id"), getstr(obj, "path"))
+    kind == "workspaceWrite" && return WorkspaceWriteAction(
+        getstr(obj, "folder_id"), getstr(obj, "path"), getstr(obj, "content"))
+    kind == "workspaceSearch" && return WorkspaceSearchAction(
+        getstr(obj, "query"),
+        isempty(getstr(obj, "folder_id")) ? nothing : getstr(obj, "folder_id"))
+    (kind == "mcp" || kind == "mcpCall") && return MCPAction(
+        getstr(obj, "tool"),
+        _mcp_arguments(obj))
     return UnknownAction(kind)
 end
 
@@ -723,6 +775,8 @@ Base.@kwdef mutable struct LoopContext
     # snapshot, so they are the last context the driver reads — without
     # interrupting the current action.
     monitorNotesPending::Vector{String} = String[]
+    snapshot::Any = nothing
+    snapshotTailEnd::Int = -1
 end
 
 """
@@ -747,8 +801,8 @@ function flushThinking!(ctx::LoopContext)
     text = ctx.thinkingPending
     ctx.thinkingPending = ""
     ctx.thinkingFlushedAt = time()
-    shown = stripProviderMarkup(text)
-    if !isempty(strip(shown))
+    shown = stripProviderMarkup(text; keep_whitespace = true)
+    if !isempty(shown)
         pushAgentEventToWindow(activeTerminalUiWebview(),
                                AgentThinkingEvent(sessionIdFor(ctx.sess), String(shown)))
     end
@@ -1083,6 +1137,14 @@ function performAction!(ctx::LoopContext, action::SendAction,
             "doing one step, and keep output short " *
             "(head/tail/sed ranges).")
     end
+    allowed, denyReason = workspaceCommandPermitted(code, sess)
+    if !allowed
+        return sendRefused("workspace denied: " * denyReason,
+            "SYSTEM NOTE: that command references a path outside this session's " *
+            "workspace or a folder without the required permission. Use a path that " *
+            "is inside this session's workspace folders (see the workspace panel), " *
+            "or ask the user to add or grant the folder first.")
+    end
     loopTool(ctx, splitTarget ? "send (" * target * ")" : "send", first(code, 120))
     # Interactive foreground programs (ssh, vim, a nested shell) never return, so
     # `agentWriteAndWait` types them plain and resolves as soon as they START
@@ -1110,13 +1172,6 @@ function performAction!(ctx::LoopContext, action::SendAction,
         FlootyPTYLayer.scrubSentinelLines(ansiStrip(excerpt)),
         r"[\r\n]+" => " | ")
     loopToolResult(ctx, ok, first(excerptFlat, 300))
-    # Explicit outcome feedback: the next decision must not depend on the model
-    # noticing the error inside a raw tail.
-    verdict = ok ? "ok" : "ERROR"
-    push!(ctx.messages,
-          OllamaMessage(role = "user", content = "ACTION RESULT: " * verdict * "\n" *
-                  first(FlootyPTYLayer.scrubSentinelLines(
-                      ansiStrip(excerpt)), 500)))
     return :continue
 end
 
@@ -1381,6 +1436,10 @@ function performAction!(ctx::LoopContext, action::ParallelAction,
         length(code) <= SEND_MAX_CODE_CHARS ||
             return parallelRefuse!(ctx, "send to " * target * " is $(length(code)) chars " *
                                          "(max $(SEND_MAX_CODE_CHARS))")
+        allowed, denyReason = workspaceCommandPermitted(code, sess)
+        allowed ||
+            return parallelRefuse!(ctx, "workspace denied for " * target *
+                                         ": " * denyReason)
         FlootyPTYLayer.isInteractiveCommand(code) &&
             return parallelRefuse!(ctx, "interactive command in a batch (" * target *
                                          "): " * first(code, 60))
@@ -1428,6 +1487,93 @@ function performAction!(ctx::LoopContext, action::ParallelAction,
     text = String(take!(io))
     push!(ctx.messages, OllamaMessage(role = "user", content = text))
     loopToolResult(ctx, allok, first(replace(text, r"\s+" => " "), 300))
+    return :continue
+end
+
+function performAction!(ctx::LoopContext, action::WorkspaceListAction,
+                        ::TerminalSnapshot)::Symbol
+    key = _workspaceKey(ctx.sess)
+    folders = listWorkspaceFolderInfosPublic(key)
+    loopTool(ctx, "workspaceList", "list workspace folders")
+    loopToolResult(ctx, true, string(length(folders), " folder(s)"))
+    text = if isempty(folders)
+        "no folders yet — the user must add one from the workspace panel"
+    else
+        join([string("- folder_id=", i.id, " name=", i.name,
+                     " permissions=", join(i.permissions, ",")) for i in folders], "\n")
+    end
+    push!(ctx.messages, OllamaMessage(role = "user", content = "ACTION RESULT: ok\n" * text))
+    return :continue
+end
+
+function performAction!(ctx::LoopContext, action::WorkspaceReadAction,
+                        ::TerminalSnapshot)::Symbol
+    key = _workspaceKey(ctx.sess)
+    loopTool(ctx, "workspaceRead", string(action.folder_id, ":", action.path))
+    ok, payload = readWorkspaceFile(key, action.folder_id, action.path)
+    if !ok && occursin("permission", payload)
+        workspaceToolPermissionRequest!(key, action.folder_id, "read",
+                                        string("agent needs read access to ", action.path))
+    end
+    loopToolResult(ctx, ok, ok ? string(length(payload), " bytes") : first(payload, 300))
+    push!(ctx.messages, OllamaMessage(role = "user", content = ok ?
+        "ACTION RESULT: ok\n" * first(payload, 2000) :
+        "ACTION RESULT: ERROR — " * payload))
+    return :continue
+end
+
+function performAction!(ctx::LoopContext, action::WorkspaceWriteAction,
+                        ::TerminalSnapshot)::Symbol
+    key = _workspaceKey(ctx.sess)
+    loopTool(ctx, "workspaceWrite", string(action.folder_id, ":", action.path))
+    ok, payload = workspaceWriteRemote(key, action.folder_id, action.path, action.content)
+    if !ok && occursin("permission", payload)
+        workspaceToolPermissionRequest!(key, action.folder_id, "write",
+                                        string("agent needs write access to ", action.path))
+    end
+    loopToolResult(ctx, ok, ok ? string(first(payload, 200)) : first(payload, 300))
+    push!(ctx.messages, OllamaMessage(role = "user", content = ok ?
+        "ACTION RESULT: ok\nwrote " * payload :
+        "ACTION RESULT: ERROR — " * payload))
+    return :continue
+end
+
+function performAction!(ctx::LoopContext, action::WorkspaceSearchAction,
+                        ::TerminalSnapshot)::Symbol
+    key = _workspaceKey(ctx.sess)
+    loopTool(ctx, "workspaceSearch", action.query)
+    ok, matches = searchWorkspaceFiles(key, action.query, action.folder_id)
+    if !ok
+        workspaceToolPermissionRequest!(key, action.folder_id, "read",
+                                        string("agent needs read access to search for ", action.query))
+    end
+    loopToolResult(ctx, ok, string(length(matches), " match(es)"))
+    text = if !ok
+        "error walking workspace folders"
+    elseif isempty(matches)
+        "no matches"
+    else
+        join([string("- folder_id=", m["folder_id"], " file=", m["file"]) for m in matches], "\n")
+    end
+    push!(ctx.messages, OllamaMessage(role = "user", content = "ACTION RESULT: " *
+        (ok ? "ok" : "ERROR") * "\n" * text))
+    return :continue
+end
+
+function performAction!(ctx::LoopContext, action::MCPAction,
+                        ::TerminalSnapshot)::Symbol
+    loopTool(ctx, "mcp", action.tool)
+    try
+        result = FlootyMCP.call_mcp_tool!(action.tool, action.arguments)
+        loopToolResult(ctx, true, first(result, 300))
+        push!(ctx.messages, OllamaMessage(role = "user",
+            content = "ACTION RESULT: ok\n" * first(result, 2000)))
+    catch err
+        detail = "MCP call failed: " * sprint(showerror, err)
+        loopToolResult(ctx, false, first(detail, 300))
+        push!(ctx.messages, OllamaMessage(role = "user",
+            content = "ACTION RESULT: ERROR — " * detail))
+    end
     return :continue
 end
 
@@ -1539,7 +1685,7 @@ function encodeActionFromThinking(ctx, thinking::AbstractString)::Union{Nothing,
     ]
     out = try
         withModelProgress(ctx, "encoding action") do
-            ctx.completeFn(ask)
+            _offthread(() -> ctx.completeFn(ask))
         end
     catch err
         @debug "action encoder failed" exception = err
@@ -1562,6 +1708,9 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
     # with a bounded tail of it so a follow-up instruction can see what the previous
     # run did, then append this run's own messages as it goes.
     conv = conversation === nothing ? conversationFor(sess) : conversation
+    # First agent prompt pins the current workspace root. After this, terminal
+    # navigation is a candidate folder, not a root replacement.
+    try; pinWorkspaceRootForSession!(sess); catch err; @debug "pin workspace root failed" exception = err end
     # Journal identity: minted once per session (adoption cannot re-key it), so the
     # events of this run are recoverable as one session later.
     journalBindSession!(sess, conv)
@@ -1579,8 +1728,25 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
     historyDropped = false
     seededCount = length(history)
     messages = OllamaMessage[OllamaMessage(role = "system", content = AGENT_SYSTEM_PROMPT)]
+    gpuNote = try
+        gpuUsageBrief()
+    catch
+        ""
+    end
+    isempty(gpuNote) || push!(messages, OllamaMessage(
+        role = "system", content = "CURRENT GPU STATE: " * gpuNote))
+    mcpNote = mcpToolsSystemMessage()
+    isempty(mcpNote) || push!(messages, OllamaMessage(role = "system", content = mcpNote))
     append!(messages, history)
     push!(messages, OllamaMessage(role = "user", content = "TASK: $task"))
+    reviewNote = try
+        workspaceReviewCommentsForSession(sess)
+    catch
+        ""
+    end
+    isempty(reviewNote) || push!(messages, OllamaMessage(
+        role = "user",
+        content = "REVIEW COMMENTS (address these before finishing):\n" * reviewNote))
     recordTask!(conv, task)
     # PER-TAB MODEL: the window, the run and the transcript tag all follow the
     # model THIS session chose (falling back to the process default).
@@ -1632,8 +1798,8 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                  "what you learned, the concrete implementation plan, and the " *
                  "first file/edit that should happen next. Plain prose."
         try
-            reply = ctx.completeFn(vcat(ctx.messages,
-                                        [OllamaMessage(role = "system", content = prompt)]))
+            reply = _offthread(() -> ctx.completeFn(vcat(ctx.messages,
+                                        [OllamaMessage(role = "system", content = prompt)])))
             text = strip(stripThinking(reply))
             # Thinking models often answer the final-report prompt with another
             # action object. Do not surface raw JSON as the report; fall back to
@@ -1824,21 +1990,29 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                 end
             end
             snapIdx > 0 && deleteat!(ctx.messages, snapIdx)
-            snap = agentSnapshot(ctx.sess)
+            tail_end = try FlootyPTYLayer.tailEnd(ctx.sess.tail) catch; -1 end
+            if ctx.snapshot === nothing || tail_end != ctx.snapshotTailEnd
+                ctx.snapshot = agentSnapshot(ctx.sess)
+                ctx.snapshotTailEnd = tail_end
+            end
+            snap = ctx.snapshot
             snapshotText = string(snap)
             push!(ctx.messages, OllamaMessage(role = "user", content = "TERMINAL SNAPSHOT\n" * snapshotText))
             snapIdx = length(ctx.messages)
             # MONITOR -> DRIVER: inject pending notes AFTER the snapshot and
             # immediately before the completion, so they are the last context
             # the driver reads. This is context injection only: it never
-            # interrupts or skips the current action.
+            # interrupts or skips the current action. Role "user", not
+            # "system": strict chat templates (GGUF Jinja) refuse any system
+            # message after the first — sessions.jl uses role "user" for the
+            # same notes on the chat side.
             while !isempty(ctx.monitorNotesPending)
                 note = popfirst!(ctx.monitorNotesPending)
-                push!(ctx.messages, OllamaMessage(role = "system",
+                push!(ctx.messages, OllamaMessage(role = "user",
                     content = "MONITOR NOTE (independent observation): " * note *
                               "\nWeigh this note if it is relevant; continue normally."))
             end
-            push!(ctx.messages, OllamaMessage(role = "system",
+            push!(ctx.messages, OllamaMessage(role = "user",
                                               content = AGENT_TURN_REMINDER))
             # VISIBILITY TRACE: log exactly what the model was shown this turn,
             # so "agent isn't seeing the REPL" is checkable from the transcript
@@ -1858,7 +2032,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
             reasoningRetried = false
             reply = try
                 out = withModelProgress(ctx, "waiting for the model") do
-                    ctx.completeFn(ctx.messages)
+                    _offthread(() -> ctx.completeFn(ctx.messages))
                 end
                 flushThinking!(ctx)
                 out
@@ -1876,11 +2050,12 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                     keep = seededCount > 0 ? ctx.messages[(2 + seededCount):end] :
                                              ctx.messages[2:end]
                     ctx.messages = OllamaMessage[OllamaMessage(role = "system", content = AGENT_SYSTEM_PROMPT)]
+                    isempty(mcpNote) || push!(ctx.messages, OllamaMessage(role = "system", content = mcpNote))
                     append!(ctx.messages, keep)
                     snapIdx -= seededCount
                     try
                         out2 = withModelProgress(ctx, "waiting for the model (retry)") do
-                            ctx.completeFn(ctx.messages)
+                            _offthread(() -> ctx.completeFn(ctx.messages))
                         end
                         flushThinking!(ctx)
                         out2
@@ -2056,7 +2231,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                 # the harness's own diagnosis. Put it in context as a SYSTEM
                 # warning, then apply the documented 3-strike stop instead of
                 # looping to turn 95 with the same truncated reply.
-                push!(ctx.messages, OllamaMessage(role = "system",
+                push!(ctx.messages, OllamaMessage(role = "user",
                     content = "HARNESS WARNING: " * warning *
                               "\nThis reply was not accepted. It must be exactly one JSON object."))
                 # NO THREE-STRIKE STOP: the user wants the agent to keep

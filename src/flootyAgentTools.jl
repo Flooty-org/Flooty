@@ -227,16 +227,12 @@ function agentSnapshot(sess::ReplSession; tailChars::Int = 0,
     # buffer. Optimising this comes LATER; cutting it first made the model's view
     # diverge from the user's.
     budget = tailChars
-    # FRESHNESS: a snapshot is taken right after one of the agent's own commands,
-    # which is exactly when the page's debounced (120 ms) viewport push has not
-    # fired yet — the model then reads the screen from BEFORE its command and can
-    # repeat an edit whose result is already on screen. Ask for an immediate
-    # report when a window holds this session (bounded wait, cheap); otherwise
-    # use the cached report.
-    screen = FlootyPTYLayer.activeTerminalUiWebview() === nothing ?
-             FlootyPTYLayer.terminalBufferFor(sess) :
-             FlootyPTYLayer.pushTerminalBuffer!(sess; waitS = 0.4)
-    raw = isempty(screen) ? FlootyPTYLayer.tailText(sess.tail) : screen
+    # FRESHNESS: the SERVER-SIDE shadow model is fed the same PTY bytes and is
+    # always current, even with no window attached and even in the middle of a
+    # chunk the page hasn't drained. The page report (the screen the USER sees)
+    # is only a fallback when the shadow isn't adopted (chat-only sessions).
+    raw = FlootyPTYLayer.shadowTextFor(sess)
+    isempty(raw) && (raw = FlootyPTYLayer.tailText(sess.tail))
     # With a caller cap, cut on a LINE boundary so sentinel echo lines are never
     # sliced mid-tag (see _lineAlignedTail); without one, use the text unchanged.
     tailTextStr = budget > 0 ? String(_lineAlignedTail(raw, budget)) : String(raw)
@@ -390,6 +386,11 @@ const PROVIDER_CLOSE_RE = Regex("</\\s*" * PROVIDER_CALL_NS *
                                 "si")
 const PROVIDER_NAME_RE = Regex("name\\s*=\\s*[\"']([^\"']+)[\"']", "i")
 
+# Chat-template control tokens models emit (<|im_end|>, <|tool_call_start|>,
+# <|im_eval_1|>, …). Never show these; some models (lfm) put a native tool call
+# between them as plain text.
+const CTRL_TOKEN_RE = Regex("<\\|[^|>]*\\|>")
+
 """
     providerParameters(text) :: Vector{Tuple{String,String}}
 
@@ -417,12 +418,52 @@ end
 `text` without any provider tool-call markup: what the USER should see. Leaves the
 surrounding prose intact and drops the blank lines the removal leaves behind.
 """
-function stripProviderMarkup(text::AbstractString)::String
+function stripProviderMarkup(text::AbstractString; keep_whitespace::Bool = false)::String
     out = replace(stripInvisible(text), PROVIDER_PARAMETER_RE => "")
     out = replace(out, PROVIDER_OPEN_RE => "")
     out = replace(out, PROVIDER_CLOSE_RE => "")
+    out = replace(out, CTRL_TOKEN_RE => "")            # <|...|> control tokens
+    keep_whitespace && return out
     out = replace(out, r"(?m)^\s*$\n" => "")
     return strip(out)
+end
+
+"""
+    extractNativeToolText(text) -> Union{Nothing,Dict{String,Any}}
+
+Translate a model's NATIVE textual tool call into our action object. Some models
+(e.g. lfm) write it as `[action='send', code='julia']` possibly wrapped in
+`<|tool_call_start|> … <|tool_call_end|>` instead of our JSON. `nothing` when
+the text carries no such call.
+"""
+function extractNativeToolText(text::AbstractString)::Union{Nothing,Dict{String,Any}}
+    s = stripInvisible(String(text))
+    occursin(r"(?i)tool_call|\[action\s*=", s) || return nothing
+    am = match(r"(?i)action\s*=\s*['\"]([A-Za-z_]+)['\"]", s)
+    am === nothing && return nothing
+    action = lowercase(String(am.captures[1]))
+    arg(name) = begin
+        m = match(Regex("(?i)\\b" * name * "\\s*=\\s*['\"]([^'\"]*)['\"]"), s)
+        m === nothing ? nothing : String(m.captures[1])
+    end
+    if action in ("send", "run", "run_command", "command", "shell", "bash", "exec", "execute")
+        code = arg("code"); code === nothing && (code = arg("command"))
+        code === nothing && (code = arg("cmd"))
+        code === nothing && return nothing
+        return Dict{String,Any}("action" => "send", "code" => code)
+    elseif action in ("type", "keys", "type_text", "keystrokes", "write")
+        keys = arg("keys"); keys === nothing && (keys = arg("text"))
+        keys === nothing && (keys = arg("input"))
+        keys === nothing && return nothing
+        return Dict{String,Any}("action" => "type", "keys" => keys)
+    elseif action in ("wait", "sleep", "pause")
+        v = arg("seconds"); v === nothing && (v = arg("wait"))
+        secs = v === nothing ? 1.0 : something(tryparse(Float64, v), 1.0)
+        return Dict{String,Any}("action" => "wait", "seconds" => secs)
+    elseif action in ("done", "finish", "final", "complete")
+        return Dict{String,Any}("action" => "done", "summary" => something(arg("summary"), ""))
+    end
+    return nothing
 end
 
 """

@@ -2140,6 +2140,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                 # our JSON. Translate it (and say so) rather than stopping as
                 # "unparseable" with an untouched terminal.
                 native = extractProviderAction(reply)
+                native === nothing && (native = extractNativeToolText(reply))
                 if native !== nothing
                     loopSay(ctx, "[turn $(ctx.result.turns + 1)] native tool call translated to " *
                                  string(get(native, "action", "?")) * ": " *

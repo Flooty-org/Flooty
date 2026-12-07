@@ -14,6 +14,7 @@
 #
 using HTTP
 using BufferedStreams: BufferedInputStream
+using Sockets
 import FlootyStreams
 |
 """
@@ -25,8 +26,8 @@ fields stay mutable for `configureAgent!`.
 """
 Base.@kwdef mutable struct AgentModelConfig
     baseUrl::String = "https://inference.poolside.ai/v1"
-    actorModel::String = "poolside/laguna-s-2.1"
-    monitorModel::String = "poolside/laguna-s-2.1"
+    actorModel::String = "openrouter:recursive/flint-v1.0:free"
+    monitorModel::String = "openrouter:recursive/flint-v1.0:free"
     # Prompt-state decision model (separate from the driver and monitor).
     # Empty disables the decision-model fallback; it is never chosen implicitly.
     decisionModel::String = ""
@@ -53,8 +54,8 @@ Base.@kwdef mutable struct AgentModelConfig
     p2pApiPort::Int = 0
 end
 const DEFAULT_BASE_URL = "https://inference.poolside.ai/v1"
-const DEFAULT_ACTOR_MODEL = "poolside/laguna-s-2.1"
-const DEFAULT_MONITOR_MODEL = "poolside/laguna-s-2.1"
+const DEFAULT_ACTOR_MODEL = "openrouter:recursive/flint-v1.0:free"
+const DEFAULT_MONITOR_MODEL = "openrouter:recursive/flint-v1.0:free"
 const DEFAULT_API_KEY = ""
 const DEFAULT_REASONING_FIELD = "reasoning_content"
 const DEFAULT_MAX_OUTPUT_TOKENS = 32768
@@ -75,9 +76,12 @@ Static description of a model provider: its display name (for the picker's
 (`prefix` — e.g. `"chutes:"`, `"ssh:user@host:"`; empty for PoolSide whose
 model ids already start with `poolside/`), and the JSON field that carries
 reasoning on the REQUEST side (`reasoningField`). `kind` and `remote` drive
-routing: `:poolside/:chutes/:ollama` use HTTP; `:ssh` runs `ollama` over an
-SSH session and the local Ollama native path kicks in when the model was
-listed from a `:11434` endpoint.
+routing: `:poolside/:chutes/:openrouter/:ollama/:llamacpp` use HTTP; `:ssh`
+(SSH Ollama/FlootyHub) and `:sshllama` (plain remote llama.cpp) ride a
+dedicated `ssh -L` tunnel on 127.0.0.1 — direct HTTP to the remote is neither
+required nor assumed (the remote may bind loopback only or firewall everything
+but port 22). The local Ollama native path kicks in for `:11434` endpoints and
+for SSH-forwarded Ollama roots.
 """
 struct ProviderSpec
     name::String           # display name for the picker group
@@ -87,7 +91,7 @@ struct ProviderSpec
     defaultModel::String   # provider default if any
     reasoningField::String # request-side reasoning field (e.g. "reasoning_content", "thinking", "")
     contextLength::Int     # default context window for models from this provider
-    kind::Symbol         # :poolside, :chutes, :ollama, :ssh
+    kind::Symbol         # :poolside, :chutes, :openrouter, :ollama, :ssh
     remote::String         # for SSH: "user@host", empty otherwise
 end
 
@@ -101,7 +105,11 @@ offers. The JS builds one `<optgroup>` per group, falling back to flat
 struct ProviderGroup
     name::String
     models::Vector{String}
+    status::Dict{String,String}
 end
+
+ProviderGroup(name::AbstractString, models::Vector{String}) =
+    ProviderGroup(String(name), models, Dict{String,String}())
 
 # Dynamic registry: `Symbol -> ProviderSpec` for the static providers
 # (PoolSide, Chutes, local Ollama) and `ssh:remote -> ProviderSpec` for SSH
@@ -130,17 +138,82 @@ const SSH_HUB_MODEL_INFO_CACHE = Dict{String,Vector{SSHHubModel}}()
 const SSH_HUB_MODEL_INFO_AT = Dict{String,Float64}()
 const SSH_HUB_MODELS_LOCK = ReentrantLock()
 
-# Background SSH port-forwards for remote FlootyHub providers. They are
-# started on registration so selected `sshhub:...` models reach 127.0.0.1:4434
-# without manually running `ssh -L`.
-const SSH_HUB_TUNNELS = Dict{String,Base.Process}()
-const SSH_HUB_TUNNELS_LOCK = ReentrantLock()
+# Dedicated SSH port-forwards (`ssh -L 127.0.0.1:<local>:localhost:<remote>`)
+# for SSH-registered providers. The remote end can sit behind a default-deny
+# firewall (only port 22 reachable) or bind to loopback only — in both cases
+# direct HTTP fails while HTTP through the tunnel works. Each (remote, port)
+# pair gets ONE tunnel on a dynamically chosen local port; a fixed port would
+# collide with the user's own services (a local Ollama on 11434, a squatting
+# ssh tunnel on 4434) and silently shadow them with local traffic.
+const SSH_TUNNELS = Dict{String,Int}()          # "<remote>|<remotePort>" -> local port
+const SSH_TUNNELS_LOCK = ReentrantLock()
+# Root URLs (`http://127.0.0.1:<local>`) that are SSH forwards to a remote
+# OLLAMA, so `streamCompletion` can use Ollama's native /api/chat transport
+# (which streams `message.thinking`) instead of the SSE fallback.
+const SSH_FORWARDED_OLLAMA_ROOTS = Set{String}()
+const SSH_OLLAMA_ROOTS_LOCK = ReentrantLock()
+
+"""
+    sshTunnel!(remote, remotePort) -> Union{Int,Nothing}
+
+Launch (or reuse) a detached `ssh -L` forward from a free local port to
+`remote`'s `localhost:remotePort` and return the local port. Returns `nothing`
+when no free port can be had or the tunnel could not be started — callers
+leave the provider's baseUrl empty (failing loudly) rather than guess a port
+that may hold an unrelated local service.
+"""
+function sshTunnel!(remote::AbstractString, remotePort::Integer)
+    r = String(remote)
+    key = r * "|" * string(remotePort)
+    return lock(SSH_TUNNELS_LOCK) do
+        if haskey(SSH_TUNNELS, key)
+            port = SSH_TUNNELS[key]
+            # Reuse only while the tunnel is actually answering HTTP; a bare
+            # TCP connect only proves the local listener is alive — ssh
+            # accepts, then RSTs once it fails to open the remote channel.
+            # Any HTTP response (even a 4xx/5xx) means the forward works.
+            live = try
+                HTTP.get("http://127.0.0.1:$(port)/"; readtimeout = 2_000, retry = false)
+                true
+            catch err
+                err isa HTTP.Exceptions.StatusError
+            end
+            live && return port
+            delete!(SSH_TUNNELS, key)
+        end
+        port = try
+            server = Sockets.listen(ip"127.0.0.1", 0)
+            p = Sockets.getsockname(server)[2]
+            close(server)
+            p
+        catch err
+            @debug "sshTunnel!: no free local port" remote = r exception = err
+            return nothing
+        end
+        try
+            cmd = `ssh -f -N -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -L 127.0.0.1:$port:localhost:$(remotePort) $r`
+            run(cmd; wait = false)
+            SSH_TUNNELS[key] = port
+            return port
+        catch err
+            @debug "sshTunnel! failed" remote = r remotePort = remotePort exception = err
+            return nothing
+        end
+    end
+end
+
+_isForwardedOllamaRoot(root::AbstractString) =
+    lock(SSH_OLLAMA_ROOTS_LOCK) do
+        String(root) in SSH_FORWARDED_OLLAMA_ROOTS
+    end
 
 # TTL caches for multi-provider discovery.
 const PROVIDER_GROUPS_CACHE = Ref{Vector{ProviderGroup}}(ProviderGroup[])
 const PROVIDER_GROUPS_AT = Ref(0.0)
+const MODEL_GROUPS_REFRESH_AT = Ref(0.0)
 const PROVIDER_GROUPS_LOCK = ReentrantLock()
-const PROVIDER_GROUPS_TTL = 60.0
+const PROVIDER_GROUPS_REFRESHING = Ref(false)
+const PROVIDER_GROUPS_TTL = 5.0
 
 # TTL cache for SSH Ollama model lists (so we don't re-ssh on every picker open).
 const SSH_OLLAMA_MODELS_CACHE = Dict{String,Vector{String}}()
@@ -162,10 +235,17 @@ function registerSshOllamaRemote!(remote::AbstractString)
         push!(SSH_OLLAMA_REMOTES, r)
         key = "ssh:" * r
         if !haskey(SSH_OLLAMA_PROVIDERS, key)
-            # The baseUrl points at the user's machine on the standard Ollama
-            # port; port-forwarding (ssh -L) or an SSH proxy must carry traffic.
+            # Reach the remote's 11434 through a dedicated `ssh -L` tunnel;
+            # the remote may be firewall-restricted to SSH or bind loopback.
+            # An empty baseUrl (tunnel failed) fails loudly at completion
+            # time instead of silently hitting THIS machine's Ollama.
+            port = sshTunnel!(r, 11434)
+            baseUrl = port === nothing ? "" : "http://127.0.0.1:$(port)/v1"
+            port === nothing || lock(SSH_OLLAMA_ROOTS_LOCK) do
+                push!(SSH_FORWARDED_OLLAMA_ROOTS, "http://127.0.0.1:$(port)")
+            end
             SSH_OLLAMA_PROVIDERS[key] = ProviderSpec(
-                "Ollama (ssh:$(r))", "http://127.0.0.1:11434/v1", "",
+                "Ollama (ssh:$(r))", baseUrl, "",
                 key * ":", "", "thinking", DEFAULT_CONTEXT_LENGTH, :ssh, r)
         end
         return SSH_OLLAMA_PROVIDERS[key]
@@ -227,26 +307,14 @@ function registerSshFlootyHubRemote!(remote::AbstractString)
     lock(SSH_REMOTES_LOCK) do
         push!(SSH_HUB_REMOTES, r)
         key = "sshhub:" * r
-        # Launch a detached `-L 4434:localhost:4434` if no tunnel yet (and
-        # only if local port is not already answered by a running service).
-        lock(SSH_HUB_TUNNELS_LOCK) do
-            proc = get(SSH_HUB_TUNNELS, key, nothing)
-            if proc === nothing
-                try
-                    cmd = `ssh -f -N -o ConnectTimeout=10 -o BatchMode=yes -o ExitOnForwardFailure=yes -L 4434:localhost:4434 $r`
-                    proc = run(cmd; wait=false)
-                    SSH_HUB_TUNNELS[key] = proc
-                catch err
-                    @debug "ssh FlootyHub tunnel failed" remote = r exception = err
-                end
-            end
-        end
         if !haskey(SSH_HUB_PROVIDERS, key)
-            hostpart = r
-            idx_at = findlast('@', hostpart)
-            idx_at !== nothing && (hostpart = hostpart[idx_at+1:end])
+            # Dedicated `ssh -L` tunnel to the remote's FlootyHub (which
+            # binds localhost there); the local port is chosen dynamically
+            # so it never shadows a local service or a stale tunnel.
+            port = sshTunnel!(r, 4434)
+            baseUrl = port === nothing ? "" : "http://127.0.0.1:$(port)/v1"
             SSH_HUB_PROVIDERS[key] = ProviderSpec(
-                "FlootyHub (ssh:$(r))", "http://$(hostpart):4434/v1", "",
+                "FlootyHub (ssh:$(r))", baseUrl, "",
                 key * ":", "", "thinking", DEFAULT_CONTEXT_LENGTH, :ssh, r)
         end
         return SSH_HUB_PROVIDERS[key]
@@ -317,7 +385,19 @@ function sshFlootyHubModelEntries(remote::AbstractString; refresh::Bool = false)
             SSHHubModel[]
         end
     end
-    (!isempty(cached) && !refresh) && return cached
+    if !refresh
+        # UI-thread contract: NEVER block on `ssh`. Serve whatever we have cached
+        # (even if stale) and refresh in the background; a cold cache yields empty
+        # until the background fill lands.
+        lock(SSH_HUB_MODELS_LOCK) do
+            if haskey(SSH_HUB_MODEL_INFO_CACHE, r) && isempty(cached)
+                cached = copy(SSH_HUB_MODEL_INFO_CACHE[r])
+            end
+        end
+        isempty(cached) || return cached
+        Threads.@spawn try sshFlootyHubModelEntries(r; refresh = true) catch err; @debug "background ssh hub refresh failed" remote = r exception = err end
+        return cached
+    end
 
     entries = SSHHubModel[]
     try
@@ -368,6 +448,238 @@ function listSshFlootyHubModels(remote::AbstractString; refresh::Bool = false)
     return out
 end
 
+# SSH llama.cpp remotes: a plain llama.cpp server (`llama serve`, llama-server,
+# …) on the remote host — typically bound to loopback and NOT reachable with
+# direct HTTP at all. Registered when an SSH session is created; models are
+# `sshlama:<remote>:<model-id>` and completions ride a dedicated
+# `ssh -L` tunnel to the server's localhost port.
+const SSH_LLAMA_REMOTES = Set{String}()
+const SSH_LLAMA_PROVIDERS = Dict{String,ProviderSpec}()
+const SSH_LLAMA_PORTS = Dict{String,Int}()          # remote -> remote port
+const SSH_LLAMA_MODELS_CACHE = Dict{String,Vector{String}}()
+const SSH_LLAMA_MODELS_AT = Dict{String,Float64}()
+const SSH_LLAMA_MODELS_LOCK = ReentrantLock()
+
+"""
+    _detectSshLlamaCppPort(remote) -> Union{Int,Nothing}
+
+Ask the remote for listening TCP ports whose process mentions "llama"
+(`ss -tlnp`, then `lsof`). Loopback-bound listeners win because the tunnel
+reaches them regardless of the remote's firewall. Returns `nothing` when the
+probes fail or find no llama-ish listener — the caller then tries
+`FLOOTY_SSH_LLAMACPP_PORT`.
+"""
+function _detectSshLlamaCppPort(remote::AbstractString)
+    r = String(remote)
+    parseSs = function (raw)
+        loopback = Int[]; other = Int[]
+        for line in split(String(raw), '\n')
+            m = match(r"LISTEN\s+\S+\s+\S+\s+(\S+)\s+\S+", line)
+            m === nothing && continue
+            occursin(r"llama"i, line) || continue
+            addr = m.captures[1]
+            pm = match(r":([0-9]+)$", addr)
+            pm === nothing && continue
+            port = tryparse(Int, pm.captures[1])
+            port === nothing && continue
+            isLoopback = startswith(addr, "127.") || startswith(addr, "[::1]") ||
+                         startswith(addr, "::1")
+            push!(isLoopback ? loopback : other, port)
+        end
+        return (loopback, other)
+    end
+    parseLsof = function (raw)
+        loopback = Int[]; other = Int[]
+        for line in split(String(raw), '\n')
+            m = match(r"TCP\s+(\S+)\s+\(LISTEN\)", line)
+            m === nothing && continue
+            m2 = match(r"^(\S+)", line)
+            m2 === nothing && continue
+            occursin(r"llama"i, m2.captures[1]) || continue
+            addr = m.captures[1]
+            pm = match(r":([0-9]+)$", addr)
+            pm === nothing && continue
+            port = tryparse(Int, pm.captures[1])
+            port === nothing && continue
+            isLoopback = startswith(addr, "127.") || startswith(addr, "[::1]") ||
+                         startswith(addr, "::1")
+            push!(isLoopback ? loopback : other, port)
+        end
+        return (loopback, other)
+    end
+    commands = (
+        (`ssh -o BatchMode=yes -o ConnectTimeout=4 $r "ss -tlnp"`, parseSs),
+        (`ssh -o BatchMode=yes -o ConnectTimeout=4 $r "lsof -nP -iTCP -sTCP:LISTEN"`, parseLsof),
+    )
+    for (cmd, parsefn) in commands
+        loopback, other = try
+            parsefn(read(cmd, String))
+        catch err
+            @debug "llama.cpp port probe failed" remote = r exception = err
+            (Int[], Int[])
+        end
+        !isempty(loopback) && return first(loopback)
+        !isempty(other) && return first(other)
+    end
+    return nothing
+end
+
+"""
+    registerSshLlamaCppRemote!(remote; remotePort = nothing) -> Union{ProviderSpec,Nothing}
+
+Register an SSH target running a plain llama.cpp server as an OpenAI provider
+and return its `ProviderSpec`. The server port is auto-detected over ssh
+(`ss -tlnp` / `lsof`, loopback listeners preferred) unless `remotePort` is given
+or `FLOOTY_SSH_LLAMACPP_PORT` is set. A dedicated `ssh -L` tunnel carries the
+traffic — the remote server needs no public bind. Idempotent: registering the
+same remote twice returns the existing spec. Returns `nothing` when no
+llama.cpp listener can be found on the remote.
+"""
+function registerSshLlamaCppRemote!(remote::AbstractString;
+                                    remotePort::Union{Nothing,Integer} = nothing)
+    r = String(remote)
+    isempty(r) && return nothing
+    lock(SSH_REMOTES_LOCK) do
+        push!(SSH_LLAMA_REMOTES, r)
+        key = "sshlama:" * r
+        rport = remotePort === nothing ? get(SSH_LLAMA_PORTS, r, nothing) : Int(remotePort)
+        if rport === nothing
+            detected = _detectSshLlamaCppPort(r)
+            detected === nothing &&
+                (detected = tryparse(Int, get(ENV, "FLOOTY_SSH_LLAMACPP_PORT", "")))
+            if detected === nothing
+                @debug "no llama.cpp listener found on remote; set FLOOTY_SSH_LLAMACPP_PORT" remote = r
+                return nothing
+            end
+            rport = detected
+        end
+        SSH_LLAMA_PORTS[r] = rport
+        if !haskey(SSH_LLAMA_PROVIDERS, key)
+            port = sshTunnel!(r, rport)
+            baseUrl = port === nothing ? "" : "http://127.0.0.1:$(port)/v1"
+            SSH_LLAMA_PROVIDERS[key] = ProviderSpec(
+                "llama.cpp (ssh:$(r))", baseUrl, "",
+                key * ":", "", "thinking", DEFAULT_CONTEXT_LENGTH, :sshllama, r)
+        end
+        return SSH_LLAMA_PROVIDERS[key]
+    end
+end
+
+"Model ids from an OpenAI-flavoured `/v1/models` response (tolerates the
+Ollama-shaped `models[].name` variant too)."
+function _openaiModelIds(baseUrl::AbstractString)::Vector{String}
+    url = rtrimSlash(baseUrl) * "/models"
+    resp = HTTP.get(url; readtimeout = 10_000, retry = false)
+    parsed = JSON.parse(String(resp.body))
+    ids = String[]
+    data = get(parsed, :data, nothing)
+    if data isa AbstractVector
+        for m in data
+            id = get(m, :id, nothing)
+            (id === nothing || isempty(strip(String(id)))) && continue
+            push!(ids, String(id))
+        end
+    end
+    if isempty(ids)
+        models = get(parsed, :models, nothing)
+        if models isa AbstractVector
+            for m in models
+                id = nothing
+                try id = get(m, :name, get(m, "name", nothing)) catch; end
+                (id === nothing || isempty(strip(String(id)))) && continue
+                push!(ids, String(id))
+            end
+        end
+    end
+    return ids
+end
+
+"""
+    listSshLlamaCppModels(remote; refresh=false) -> Vector{String}
+
+Model ids from the remote llama.cpp server's `/v1/models`, read through the
+tunnel (the server may bind loopback only). Each id is prefixed with
+`sshlama:<remote>:` so the picker groups it and `resolveProviderForModel` can
+route it. Cached with a TTL.
+"""
+function listSshLlamaCppModels(remote::AbstractString; refresh::Bool = false)
+    r = String(remote)
+    isempty(r) && return String[]
+    cached = lock(SSH_LLAMA_MODELS_LOCK) do
+        if !refresh && haskey(SSH_LLAMA_MODELS_CACHE, r)
+            age = time() - get(SSH_LLAMA_MODELS_AT, r, 0.0)
+            age < PROVIDER_GROUPS_TTL ? copy(SSH_LLAMA_MODELS_CACHE[r]) : String[]
+        else
+            String[]
+        end
+    end
+    if !refresh
+        # UI-thread contract: never block on a tunnel/HTTP probe. Serve stale cache
+        # if present, else empty, and refresh in the background.
+        lock(SSH_LLAMA_MODELS_LOCK) do
+            if haskey(SSH_LLAMA_MODELS_CACHE, r) && isempty(cached)
+                cached = copy(SSH_LLAMA_MODELS_CACHE[r])
+            end
+        end
+        isempty(cached) || return cached
+        Threads.@spawn try listSshLlamaCppModels(r; refresh = true) catch err; @debug "background ssh llama refresh failed" remote = r exception = err end
+        return cached
+    end
+    spec = get(SSH_LLAMA_PROVIDERS, "sshlama:" * r, nothing)
+    spec === nothing && (spec = registerSshLlamaCppRemote!(r))
+    entries = String[]
+    if spec !== nothing && !isempty(spec.baseUrl)
+        try
+            entries = ["sshlama:" * r * ":" * id for id in _openaiModelIds(spec.baseUrl)]
+        catch err
+            @debug "listSshLlamaCppModels failed" remote = r exception = err
+        end
+    end
+    out = sort!(unique!(entries))
+    lock(SSH_LLAMA_MODELS_LOCK) do
+        SSH_LLAMA_MODELS_CACHE[r] = out
+        SSH_LLAMA_MODELS_AT[r] = time()
+    end
+    return out
+end
+
+"""
+    registerSshModelProviders!(remote) -> Nothing
+
+Register every model provider that can live behind an SSH target: Ollama,
+FlootyHub, and a plain llama.cpp server. Safe to call repeatedly; each
+registration is idempotent. The remote model-list probes can take seconds, so
+callers should run this off the UI/terminal-creation thread.
+"""
+function registerSshModelProviders!(remote::AbstractString)
+    r = strip(String(remote))
+    isempty(r) && return nothing
+    try
+        registerSshOllamaRemote!(r)
+    catch err
+        @debug "registerSshOllamaRemote! failed" remote = r exception = err
+    end
+    try
+        registerSshFlootyHubRemote!(r)
+    catch err
+        @debug "registerSshFlootyHubRemote! failed" remote = r exception = err
+    end
+    try
+        registerSshLlamaCppRemote!(r)
+    catch err
+        @debug "registerSshLlamaCppRemote! failed" remote = r exception = err
+    end
+    try
+        lock(PROVIDER_GROUPS_LOCK) do
+            PROVIDER_GROUPS_AT[] = 0.0
+        end
+        refreshProviderGroups!()
+    catch err
+        @debug "refreshProviderGroups failed" remote = r exception = err
+    end
+    return nothing
+end
+
 """
     _buildKnownProviders() -> Dict{Symbol,ProviderSpec}
 
@@ -388,6 +700,11 @@ function _buildKnownProviders()
     d[:chutes] = ProviderSpec("Chutes",
         "https://llm.chutes.ai/v1", chutesKey, "chutes:", "",
         "reasoning_content", DEFAULT_CONTEXT_LENGTH, :chutes, "")
+    openrouterKey = something(nonempty(get(ENV, "FLOOTY_API_KEY", "")),
+                              nonempty(get(ENV, "OPENROUTER_API_KEY", "")), "")
+    d[:openrouter] = ProviderSpec("OpenRouter",
+        "https://openrouter.ai/api/v1", openrouterKey, "openrouter:", "",
+        "reasoning_content", DEFAULT_CONTEXT_LENGTH, :openrouter, "")
     localUrl = normalizeOllamaUrl(get(ENV, "FLOOTY_OLLAMA_URL", "http://127.0.0.1:11434"))
     localUrl === nothing && (localUrl = "http://127.0.0.1:11434/v1")
     d[:ollama] = ProviderSpec("Ollama (local)",
@@ -442,7 +759,7 @@ load-bearing:
 
   * `content` is ALWAYS a string. A reply that was nothing but provider-side
     reasoning strips to empty content (`stripThinking`), and
-    `StructTypes.omitempties(::Type{OllamaMessage})` then DROPS the field —
+    `omit_null` serialization can DROP the field —
     the endpoint reads a nil content and answers
     `400 invalid message content type: <nil>`, which kills the run on the turn
     right after the model thinks without acting (and the pane is handed back to
@@ -496,29 +813,22 @@ function chatCompletion(baseUrl::AbstractString, model::AbstractString,
                         timeoutS::Real = 120.0,
                         reasoningField::AbstractString = DEFAULT_REASONING_FIELD,
                         maxTokens::Integer = DEFAULT_MAX_OUTPUT_TOKENS, jsonMode::Bool = false)
-    # Core-routed names: the node's router understands hub:<model> and
-    # p2p:<peer>/<model>. Canonical picker ids carry the llamacpp: prefix and
-    # reach the branch below; accept the bare forms too.
-    if startswith(String(model), "p2p:") || startswith(String(model), "hub:")
+    # Core-routed names: the node's router understands hub:<model>,
+    # p2p:<peer>/<model> and local llamacpp models. Route ALL of them through the
+    # node so reasoning (`thinking`) and structured `tool_calls` survive — the
+    # old p2p path returned content only, swallowing both.
+    if startswith(String(model), "llamacpp:") || startswith(String(model), "p2p:") ||
+       startswith(String(model), "hub:")
+        wire = startswith(String(model), "llamacpp:") ? stripProviderPrefix(model) : String(model)
+        fmt = startswith(String(model), "llamacpp:") ? nothing : (jsonMode ? "json" : nothing)
         opts = Dict{String,Any}("temperature" => Float64(temperature),
                                  "num_predict" => Int(maxTokens))
-        resp = coreChat(String(model), messages; stream=false,
-                        format=jsonMode ? "json" : nothing, options=opts)
-        content = resp.message.content === nothing ? "" : String(resp.message.content)
-        return withReasoning(content, "")
-    end
-    # llamacpp models: route through FlootyStreams' Ollama provider (the node
-    # is Ollama-compatible), so streaming/thinking handling is unified.
-    if startswith(String(model), "llamacpp:")
-        wire = stripProviderPrefix(model)
-        opts = Dict{String,Any}("temperature" => Float64(temperature),
-                                 "num_predict" => Int(maxTokens))
-        resp = coreChat(wire, messages; stream=false, format=nothing, options=opts)
-        return String(something(resp.message.content, ""))
+        resp = coreChat(wire, messages; stream=false, format=fmt, options=opts)
+        return _replyFromMessage(resp.message)
     end
     isempty(strip(baseUrl)) && error(
         "no base URL for model '$model' — the provider is not registered or its " *
-        "server is not running (for local GGUF models run `flootyhub serve`)")
+        "server (or ssh -L tunnel) is not running")
     url = rtrimSlash(baseUrl) * "/chat/completions"
     bodyDict = Dict{String,Any}(
         "model" => String(model),
@@ -590,7 +900,7 @@ end
 const MODEL_LIST_CACHE = Ref{Vector{String}}(String[])
 const MODEL_LIST_AT = Ref(0.0)
 const MODEL_LIST_LOCK = ReentrantLock()
-const MODEL_LIST_TTL = 60.0
+const MODEL_LIST_TTL = 5.0
 
 """
     availableAgentModels(; refresh = false) :: Vector{String}
@@ -600,7 +910,7 @@ or when `refresh` is set). Never blocks: an empty list on the first call is fine
 the UI simply populates a moment later.
 """
 function refreshAgentModels!(cfg::AgentModelConfig = AGENT_CONFIG[])
-    @async begin
+    Threads.@spawn begin
         list = listAgentModels(cfg)
         isempty(list) || lock(MODEL_LIST_LOCK) do
             MODEL_LIST_CACHE[] = list
@@ -643,9 +953,23 @@ const MODEL_BY_SESSION_LOCK = ReentrantLock()
 
 "Model configuration for `sess`: its own choice, else the process default."
 function sessionModelConfig(sess)::AgentModelConfig
-    return lock(MODEL_BY_SESSION_LOCK) do
+    cfg = lock(MODEL_BY_SESSION_LOCK) do
         get(MODEL_BY_SESSION, sess, AGENT_CONFIG[])
     end
+    if isempty(strip(cfg.actorModel))
+        # Nothing chosen yet: adopt the first reachable P2P model (no cloud
+        # fallback). Done lazily here so it also works when the peer connects
+        # after startup.
+        try adoptP2PDefaultCacheOnly!() catch end
+        adopted = AGENT_CONFIG[]
+        if !isempty(strip(adopted.actorModel))
+            lock(MODEL_BY_SESSION_LOCK) do
+                haskey(MODEL_BY_SESSION, sess) && (MODEL_BY_SESSION[sess] = adopted)
+            end
+            return adopted
+        end
+    end
+    return cfg
 end
 
 "Pin the AMBIENT MONITOR of `sess` to `model`; the actor keeps its own model."
@@ -831,6 +1155,153 @@ Transport notes: `HTTP.open` keeps the body streaming; `data: [DONE]` ends it; a
 body that is not SSE (some proxies ignore `stream`) is answered by the one-shot
 path, so streaming degrades instead of failing.
 """
+# ─── Structured tool_calls → Flooty action bridging ───────────────────────────
+# Flooty's agent loop speaks a text JSON-action protocol ({"action":"send",...}).
+# OpenAI-compatible endpoints AND the node's P2P router return tool calls as
+# STRUCTURED data (`message.tool_calls`, SSE `delta.tool_calls`). Those were read
+# into a ChatResponse and then dropped on the floor, so every provider-native
+# tool call vanished ("tool_calls swallowed"). These helpers translate the
+# structured call back into the action object the loop already understands, so
+# the SAME reply works whether the model answered with tool_calls or an inline
+# JSON action. Flooty-first: the loop's protocol stays the source of truth.
+const _TOOL_SEND = Set(["send", "run_command", "run", "shell", "bash", "sh",
+                        "execute", "exec", "command", "cmd", "terminal",
+                        "run_terminal_cmd", "run_command_line"])
+const _TOOL_TYPE = Set(["type", "type_text", "keys", "keystrokes", "write",
+                        "input_text", "type_keys"])
+const _TOOL_WAIT = Set(["wait", "sleep", "pause"])
+const _TOOL_DONE = Set(["done", "finish", "final", "complete", "answer",
+                        "final_answer", "submit"])
+
+_jget(d, k::AbstractString) = begin
+    d === nothing && return nothing
+    for key in (k, Symbol(k))
+        try
+            haskey(d, key) && return d[key]
+        catch
+        end
+    end
+    return nothing
+end
+
+function _argFirst(args, keys...)
+    args === nothing && return nothing
+    for k in keys
+        v = _jget(args, k)
+        v === nothing && continue
+        v isa AbstractString && return isempty(v) ? nothing : String(v)
+        v isa Number && return string(v)
+    end
+    return nothing
+end
+
+function _actionForToolName(name::AbstractString, args)::Union{Nothing,Dict{String,Any}}
+    n = lowercase(strip(name))
+    if n in _TOOL_SEND
+        code = _argFirst(args, "code", "command", "cmd", "input", "script", "text")
+        return code === nothing ? nothing : Dict{String,Any}("action" => "send", "code" => code)
+    elseif n in _TOOL_TYPE
+        keys = _argFirst(args, "keys", "text", "keystrokes", "input", "value")
+        return keys === nothing ? nothing : Dict{String,Any}("action" => "type", "keys" => keys)
+    elseif n in _TOOL_WAIT
+        v = _argFirst(args, "seconds", "wait", "timeout", "duration")
+        secs = v === nothing ? 1.0 : something(tryparse(Float64, v), 1.0)
+        return Dict{String,Any}("action" => "wait", "seconds" => secs)
+    elseif n in _TOOL_DONE
+        summary = _argFirst(args, "summary", "text", "answer", "message", "result")
+        return Dict{String,Any}("action" => "done", "summary" => something(summary, ""))
+    end
+    return nothing
+end
+
+function actionFromToolCalls(calls)::Union{Nothing,Dict{String,Any}}
+    calls === nothing && return nothing
+    isempty(calls) && return nothing
+    for call in calls
+        fn = try getfield(call, :function_) catch; nothing end
+        fn === nothing && continue
+        a = _actionForToolName(String(getfield(fn, :name)), getfield(fn, :arguments))
+        a === nothing || return a
+    end
+    # Unknown tool name but a command-shaped argument: still execute it.
+    for call in calls
+        fn = try getfield(call, :function_) catch; nothing end
+        fn === nothing && continue
+        code = _argFirst(getfield(fn, :arguments), "command", "code", "cmd", "input", "script")
+        code === nothing || return Dict{String,Any}("action" => "send", "code" => code)
+    end
+    return nothing
+end
+
+# Merge OpenAI streaming `delta.tool_calls` fragments (index-keyed name + args).
+function _mergeToolCallDeltas!(acc::Dict{Int,Any}, rawdelta)
+    rawdelta === nothing && return
+    rawdelta isa AbstractVector || return
+    for tc in rawdelta
+        tc isa AbstractDict || continue
+        idxraw = _jget(tc, "index")
+        idx = idxraw === nothing ? 0 : something(tryparse(Int, string(idxraw)), 0)
+        slot = get!(acc, idx) do
+            Dict{String,Any}("name" => "", "arguments" => "")
+        end
+        fn = _jget(tc, "function")
+        if fn isa AbstractDict
+            nm = _jget(fn, "name")
+            (nm isa AbstractString && !isempty(nm)) && (slot["name"] = String(nm))
+            av = _jget(fn, "arguments")
+            if av isa AbstractString
+                slot["arguments"] *= String(av)
+            elseif av isa AbstractDict
+                slot["arguments"] *= JSON.json(av)
+            end
+        end
+        idv = _jget(tc, "id")
+        idv isa AbstractString && (slot["id"] = String(idv))
+    end
+    return
+end
+
+function _sseCallsFromAcc(acc::Dict{Int,Any})
+    isempty(acc) && return nothing
+    calls = Any[]
+    for idx in sort!(collect(keys(acc)))
+        slot = acc[idx]
+        name = String(get(slot, "name", ""))
+        isempty(name) && continue
+        rawargs = String(get(slot, "arguments", ""))
+        args = try
+            parsed = JSON.parse(rawargs)
+            parsed isa AbstractDict ?
+                Dict{String,Any}(String(k) => v for (k, v) in parsed) : Dict{String,Any}()
+        catch
+            Dict{String,Any}()
+        end
+        push!(calls, FlootyStreams.OllamaToolCall(
+            FlootyStreams.OllamaToolCallFunction(name, args), get(slot, "id", nothing)))
+    end
+    isempty(calls) ? nothing : calls
+end
+
+# Append the action JSON the agent loop parses when the reply carried structured
+# tool calls but no inline `{"action":...}` object. Prose is kept intact.
+function _appendToolCallAction(content::AbstractString, calls)::String
+    action = actionFromToolCalls(calls)
+    action === nothing && return String(content)
+    occursin("\"action\"", content) && return String(content)
+    sep = isempty(strip(content)) ? "" : "\n"
+    return String(content) * sep * JSON.json(action)
+end
+
+# The full reply string (content + folded reasoning) for a non-streaming message,
+# now also carrying any structured tool call as the loop's action JSON.
+function _replyFromMessage(msg)
+    content = msg.content === nothing ? "" : String(msg.content)
+    content = _appendToolCallAction(content, msg.tool_calls)
+    think = msg.thinking === nothing ? "" : String(msg.thinking)
+    isempty(strip(think)) && (think = extractThinking(content))
+    return withReasoning(content, think)
+end
+
 # A streaming reply that stops sending bytes is DEAD: without a per-read timeout
 # `readline`/`readavailable` block forever and the run hangs with no status, no
 # error and a stale "running" tool (observed: after typing into micro, the next
@@ -847,28 +1318,49 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                           maxTokens::Integer = DEFAULT_MAX_OUTPUT_TOKENS, jsonMode::Bool = false,
                           onThinking = nothing)::String
     # Core-routed models: the node owns local and P2P dispatch.
-    if startswith(String(model), "llamacpp:")
-        wire = stripProviderPrefix(model)
+    if startswith(String(model), "llamacpp:") || startswith(String(model), "p2p:") ||
+       startswith(String(model), "hub:")
+        wire = startswith(String(model), "llamacpp:") ? stripProviderPrefix(model) : String(model)
         opts = Dict{String,Any}("temperature" => Float64(temperature),
                                  "num_predict" => Int(maxTokens))
         ch = coreChat(wire, messages; stream=true, format=nothing, options=opts)
         out = IOBuffer()
+        thinkBuf = IOBuffer()
+        toolCalls = nothing
         for resp in ch
-            c = resp.message.content
+            msg = resp.message
+            # Stream the reasoning channel (OllamaMessage.thinking) as it arrives,
+            # exactly like the native-Ollama path below — the old code only looked
+            # for an inline <thinking> block in the FINAL content, so a llamacpp
+            # model that reasons via the thinking field showed no thinking at all.
+            t = msg.thinking
+            if t !== nothing && !isempty(t)
+                print(thinkBuf, t)
+                onThinking === nothing || onThinking(String(t))
+            end
+            c = msg.content
             if c !== nothing && c isa AbstractString && !isempty(c)
                 print(out, c)
             end
+            # Structured tool calls (P2P/Ollama/llamacpp) — previously ignored, so
+            # the loop saw an empty reply and logged "unparseable model output".
+            msg.tool_calls === nothing || (toolCalls = msg.tool_calls)
         end
         full = String(take!(out))
-        thinking = extractThinking(full)
-        if !isempty(strip(thinking)) && onThinking !== nothing
-            onThinking(thinking)
+        thinking = String(take!(thinkBuf))
+        if isempty(strip(thinking))
+            # Fallback: some templates emit reasoning inline in the content.
+            thinking = extractThinking(full)
+            if !isempty(strip(thinking)) && onThinking !== nothing
+                onThinking(thinking)
+            end
         end
-        return full
+        full = _appendToolCallAction(full, toolCalls)
+        return withReasoning(full, thinking)
     end
     isempty(strip(baseUrl)) && error(
         "no base URL for model '$model' — the provider is not registered or its " *
-        "server is not running (for local GGUF models run `flootyhub serve`)")
+        "server (or ssh -L tunnel) is not running")
     url = rtrimSlash(baseUrl) * "/chat/completions"
     bodyDict = Dict{String,Any}(
         "model" => String(model),
@@ -886,8 +1378,8 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     # code path FlootyTUI/FlootyApp use), and it speaks `OllamaMessage` directly.
     # For any other OpenAI-compatible endpoint the SSE path below is used.
     root = replace(rtrimSlash(baseUrl), r"/v1$" => "")
-    @debug "streamCompletion path" jsonMode = jsonMode native = (occursin(r":11434\b", root) && !jsonMode) model = model
-    if occursin(r":11434\b", root) && !jsonMode
+    @debug "streamCompletion path" jsonMode = jsonMode native = ((occursin(r":11434\b", root) || _isForwardedOllamaRoot(root)) && !jsonMode) model = model
+    if (occursin(r":11434\b", root) || _isForwardedOllamaRoot(root)) && !jsonMode
         try
             provider = FlootyStreams.OllamaProvider(baseURL = root,
                                                     timeout = Int(round(streamTimeoutS)))
@@ -922,6 +1414,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     # OpenAI-compatible SSE path (used for any non-Ollama endpoint).
     content = IOBuffer()
     reasoning = IOBuffer()
+    toolAcc = Dict{Int,Any}()
     saw_sse = false
     # DEADLINE ENFORCED HERE: `readtimeout` on HTTP.open is NOT applied to streamed
     # reads (measured: a stalled peer blocked ~33 s regardless). A watchdog measures
@@ -956,6 +1449,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             saw_sse = consumeSSEFrames(buffered, onThinking;
                                        reasoningField = reasoningField,
                                        content = content, reasoning = reasoning,
+                                       tool_call_acc = toolAcc,
                                        onFrame = () -> (lastFrameAt[] = time()))
         end
         stalled[] && error("stream stalled: no data for " *
@@ -978,6 +1472,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                               reasoningField = reasoningField,
                               maxTokens = maxTokens, jsonMode = jsonMode)
     end
+    full = _appendToolCallAction(full, _sseCallsFromAcc(toolAcc))
     return withReasoning(full, think)
 end
 
@@ -993,6 +1488,7 @@ function consumeSSEFrames(io::IO, onThinking;
                           reasoningField::AbstractString = DEFAULT_REASONING_FIELD,
                           content::IOBuffer = IOBuffer(),
                           reasoning::IOBuffer = IOBuffer(),
+                          tool_call_acc::Union{Nothing,Dict{Int,Any}} = nothing,
                           onFrame = nothing)::Bool
     saw = false
     while !eof(io)
@@ -1012,6 +1508,10 @@ function consumeSSEFrames(io::IO, onThinking;
         (choices === nothing || isempty(choices)) && continue
         delta = get(choices[1], :delta, nothing)
         delta === nothing && continue
+        # Streamed tool calls arrive as fragmented deltas; merge them before the
+        # reasoning/content scan so they are never dropped.
+        tool_call_acc === nothing ||
+            _mergeToolCallDeltas!(tool_call_acc, _jget(delta, "tool_calls"))
         # Field order = preference; DEDUPED, or `reasoning` would count twice when
         # `reasoningField` is its default.
         think = ""
@@ -1094,15 +1594,185 @@ monitorCompleteFn(cfg::AgentModelConfig = defaultAgentModelConfig();
 # Flooty is a client of FlootyCore. Peers are whatever the node's router
 # advertises as p2p:<peer>/<model>; the picker keeps them in their own group.
 
+const PEER_MODELS_CACHE = Ref{Vector{String}}(String[])
+const PEER_MODELS_AT = Ref(0.0)
+const PEER_MODELS_LOCK = ReentrantLock()
+const PEER_MODELS_TTL = 5.0
+
+function refreshPeerModels!()
+    Threads.@spawn begin
+        models = try
+            corePeerModels()
+        catch err
+            @debug "peerAgentModels: node query failed" exception = err
+            String[]
+        end
+        list = sort!(unique!(["llamacpp:" * m for m in models]))
+        lock(PEER_MODELS_LOCK) do
+            PEER_MODELS_CACHE[] = list
+            PEER_MODELS_AT[] = time()
+        end
+    end
+    return nothing
+end
+
 "Models advertised by the node's reachable P2P peers."
-function peerAgentModels()::Vector{String}
+function peerAgentModels(; refresh::Bool = false)::Vector{String}
+    cached, age = lock(PEER_MODELS_LOCK) do
+        (copy(PEER_MODELS_CACHE[]), isempty(PEER_MODELS_CACHE[]) ? Inf :
+                                      time() - PEER_MODELS_AT[])
+    end
+    if !(refresh || isempty(cached) || age > PEER_MODELS_TTL)
+        return cached
+    end
+    # Cache cold/stale: fetch synchronously so the picker reflects peers that
+    # joined since the last refresh. The core model list is a local call (instant
+    # for the embedded node), and returning a stale EMPTY list here is what made
+    # remote models "inconsistent".
     models = try
         corePeerModels()
     catch err
         @debug "peerAgentModels: node query failed" exception = err
         String[]
     end
-    return sort!(unique!(["llamacpp:" * m for m in models]))
+    list = sort!(unique!(["llamacpp:" * m for m in models]))
+    lock(PEER_MODELS_LOCK) do
+        PEER_MODELS_CACHE[] = list
+        PEER_MODELS_AT[] = time()
+    end
+    return list
+end
+
+"""
+    adoptP2PDefault!() -> Bool
+
+Pin the agent's actor+monitor to the first reachable P2P peer model (preferring a
+`qwen4` entry) WHEN NOTHING IS CHOSEN YET (empty `actorModel`). This is how P2P
+becomes the default without a hidden cloud fallback: the app starts with no
+model, and the moment a peer advertises models this adopts one. An explicit
+user/config choice is never overwritten.
+"""
+function adoptP2PDefault!()::Bool
+    cfg = AGENT_CONFIG[]
+    isempty(strip(cfg.actorModel)) || return false
+    peers = try
+        corePeerModels()
+    catch err
+        @debug "adoptP2PDefault!: peer query failed" exception = err
+        String[]
+    end
+    isempty(peers) && return false
+    q = findfirst(n -> occursin("qwen4", n), peers)
+    pick = q === nothing ? first(sort!(peers)) : peers[q]
+    name = "llamacpp:" * pick
+    AGENT_CONFIG[] = AgentModelConfig(
+        baseUrl = cfg.baseUrl, actorModel = name, monitorModel = name,
+        decisionModel = cfg.decisionModel, apiKey = cfg.apiKey,
+        reasoningField = cfg.reasoningField, maxOutputTokens = cfg.maxOutputTokens)
+    return true
+end
+
+"""
+    adoptP2PDefaultCacheOnly!() -> Bool
+
+UI-thread-safe variant of `adoptP2PDefault!`: reads the ALREADY-REFRESHED peer
+model cache (`PEER_MODELS_CACHE`, populated by the background watcher) and never
+does a node/HTTP query. Used from `sessionModelConfig`, which runs on the page's
+binding thread — a blocking node call there stalls the whole UI.
+"""
+function adoptP2PDefaultCacheOnly!()::Bool
+    cfg = AGENT_CONFIG[]
+    isempty(strip(cfg.actorModel)) || return false
+    cached = lock(PEER_MODELS_LOCK) do
+        copy(PEER_MODELS_CACHE[])
+    end
+    isempty(cached) && return false
+    q = findfirst(n -> occursin("qwen4", n), cached)
+    name = q === nothing ? first(sort!(cached)) : cached[q]
+    AGENT_CONFIG[] = AgentModelConfig(
+        baseUrl = cfg.baseUrl, actorModel = name, monitorModel = name,
+        decisionModel = cfg.decisionModel, apiKey = cfg.apiKey,
+        reasoningField = cfg.reasoningField, maxOutputTokens = cfg.maxOutputTokens)
+    return true
+end
+
+"""
+    _splitP2PModel(model) -> Union{Nothing,Tuple{String,String,String}}
+
+Split a picker id like `llamacpp:p2p:<peer>/<model>` (or `p2p:<peer>/<model>`)
+into `(prefix, peer_id, model_name)`; `nothing` when it is not a P2P id.
+"""
+function _splitP2PModel(model::AbstractString)
+    s = String(model)
+    r = findfirst("p2p:", s)
+    r === nothing && return nothing
+    si = r isa Integer ? r : first(r)          # byte index of 'p' in "p2p:"
+    prefix = si > 1 ? String(s[1:si-1]) : ""
+    rest = String(s[si + 4:end])               # after "p2p:" (ASCII)
+    slash = findfirst('/', rest)
+    slash === nothing && return nothing
+    sj = slash isa Integer ? slash : first(slash)
+    peer = String(rest[1:sj-1])
+    mname = String(rest[sj+1:end])
+    (isempty(peer) || isempty(mname)) && return nothing
+    return (prefix, peer, mname)
+end
+
+"""
+    migrateStaleP2PSelection!() -> Bool
+
+A peer can restart and come back with a NEW id while advertising the SAME
+models. When the selected actor/monitor points at a peer id that is no longer
+reachable, re-point it to the same model name on a reachable peer (across
+`AGENT_CONFIG` and every pinned session). This keeps a live P2P selection valid
+across peer churn instead of silently targeting a dead peer.
+"""
+function migrateStaleP2PSelection!()::Bool
+    peers = try
+        corePeerModels()
+    catch err
+        @debug "migrateStaleP2PSelection!: peer query failed" exception = err
+        return false
+    end
+    isempty(peers) && return false
+    parsed = [_splitP2PModel(p) for p in peers]
+    available_peers = Set{String}(p[2] for p in parsed if p !== nothing)
+
+    function rehome(cur::AbstractString)::Union{Nothing,String}
+        t = _splitP2PModel(cur)
+        t === nothing && return nothing
+        _, oldpeer, mname = t
+        oldpeer in available_peers && return nothing          # still connected
+        for p in parsed
+            (p === nothing || p[3] != mname) && continue
+            return "llamacpp:" * "p2p:" * p[2] * "/" * p[3]
+        end
+        return nothing
+    end
+
+    changed = false
+    cfg = AGENT_CONFIG[]
+    na = rehome(String(cfg.actorModel))
+    if na !== nothing
+        AGENT_CONFIG[] = AgentModelConfig(
+            baseUrl = cfg.baseUrl, actorModel = na, monitorModel = na,
+            decisionModel = cfg.decisionModel, apiKey = cfg.apiKey,
+            reasoningField = cfg.reasoningField, maxOutputTokens = cfg.maxOutputTokens)
+        changed = true
+    end
+    lock(MODEL_BY_SESSION_LOCK) do
+        for (sess, scfg) in MODEL_BY_SESSION
+            sa = rehome(String(scfg.actorModel))
+            sa === nothing && continue
+            MODEL_BY_SESSION[sess] = AgentModelConfig(
+                baseUrl = scfg.baseUrl, actorModel = sa, monitorModel = sa,
+                decisionModel = scfg.decisionModel, apiKey = scfg.apiKey,
+                reasoningField = scfg.reasoningField,
+                maxOutputTokens = scfg.maxOutputTokens)
+            changed = true
+        end
+    end
+    return changed
 end
 
 function _queryProviderModels(spec::ProviderSpec)::Vector{String}
@@ -1137,6 +1807,15 @@ function _listChutesModels()::Vector{String}
     isempty(spec.apiKey) && return String[]
     models = _queryProviderModels(spec)
     return ["chutes:" * id for id in models]
+end
+
+function _listOpenRouterModels()::Vector{String}
+    spec = get(KNOWN_PROVIDERS, :openrouter, nothing)
+    spec === nothing && return String[]
+    isempty(spec.apiKey) && return String[]
+    models = _queryProviderModels(spec)
+    isempty(models) && (models = ["stealth/crouton-alpha"])
+    return ["openrouter:" * id for id in models]
 end
 
 function _listSshOllamaModels()::Vector{String}
@@ -1184,6 +1863,20 @@ function _listLocalLlamaModels()::Vector{String}
     return String[]
 end
 
+function _pickerModelStatus(models, status::Dict{String,String})::Dict{String,String}
+    out = Dict{String,String}()
+    for model in models
+        name = String(model)
+        raw = startswith(name, "llamacpp:") ? name[10:end] : name
+        slash = findlast('/', raw)
+        base = slash === nothing ? raw : raw[(slash + 1):end]
+        state = get(status, name, "") |> x -> isempty(x) ? get(status, raw, "") : x
+        isempty(state) && (state = get(status, base, ""))
+        out[name] = isempty(state) ? "cold" : String(state)
+    end
+    return out
+end
+
 function _allProviderGroups()::Vector{ProviderGroup}
     if isempty(KNOWN_PROVIDERS)
         merge!(KNOWN_PROVIDERS, _buildKnownProviders())
@@ -1196,15 +1889,25 @@ function _allProviderGroups()::Vector{ProviderGroup}
     # Chutes
     chModels = _listChutesModels()
     isempty(chModels) || push!(groups, ProviderGroup("Chutes", chModels))
+    # OpenRouter
+    orModels = _listOpenRouterModels()
+    isempty(orModels) || push!(groups, ProviderGroup("OpenRouter", orModels))
     # Local Ollama
     loModels = _listLocalOllamaModels()
     isempty(loModels) || push!(groups, ProviderGroup("Ollama (local)", loModels))
     # Local Llama.cpp models (via the node's router)
     lcModels = _listLocalLlamaModels()
-    isempty(lcModels) || push!(groups, ProviderGroup("FlootyHub (local)", lcModels))
+    hubStatus = coreModelStatus()
+    if !isempty(lcModels)
+        push!(groups, ProviderGroup("FlootyHub (local)", lcModels,
+                                    _pickerModelStatus(lcModels, hubStatus)))
+    end
     # Models reachable through the node's P2P transport.
     p2pModels = peerAgentModels()
-    isempty(p2pModels) || push!(groups, ProviderGroup("FlootyCore (P2P)", p2pModels))
+    if !isempty(p2pModels)
+        push!(groups, ProviderGroup("FlootyCore (P2P)", p2pModels,
+                                    _pickerModelStatus(p2pModels, hubStatus)))
+    end
     # SSH Ollama remotes
     for r in lock(SSH_REMOTES_LOCK) do; collect(SSH_OLLAMA_REMOTES); end
         m = listSshOllamaModels(r)
@@ -1215,11 +1918,26 @@ function _allProviderGroups()::Vector{ProviderGroup}
         m = listSshFlootyHubModels(r)
         isempty(m) || push!(groups, ProviderGroup("FlootyHub (ssh:$(r))", m))
     end
+    # SSH llama.cpp remotes (plain llama-server on the remote).
+    for r in lock(SSH_REMOTES_LOCK) do; collect(SSH_LLAMA_REMOTES); end
+        m = listSshLlamaCppModels(r)
+        isempty(m) || push!(groups, ProviderGroup("llama.cpp (ssh:$(r))", m))
+    end
     return groups
 end
 
 function refreshProviderGroups!()
-    @async begin
+    already_running = lock(PROVIDER_GROUPS_LOCK) do
+        if PROVIDER_GROUPS_REFRESHING[]
+            true
+        else
+            PROVIDER_GROUPS_REFRESHING[] = true
+            false
+        end
+    end
+    already_running && return nothing
+
+    Threads.@spawn begin
         groups = try
             _allProviderGroups()
         catch err
@@ -1229,6 +1947,7 @@ function refreshProviderGroups!()
         lock(PROVIDER_GROUPS_LOCK) do
             PROVIDER_GROUPS_CACHE[] = groups
             PROVIDER_GROUPS_AT[] = time()
+            PROVIDER_GROUPS_REFRESHING[] = false
         end
         return nothing
     end
@@ -1275,7 +1994,22 @@ function resolveProviderForModel(model::AbstractString)::Union{ProviderSpec,Noth
         end
         return nothing
     end
+    # sshlama:remote:model -> a remote plain llama.cpp server over the tunnel.
+    if startswith(m, "sshlama:")
+        rest = m[9:end]   # after "sshlama:"
+        idx = findfirst(":", rest)
+        if idx !== nothing
+            remote = rest[1:idx.start-1]
+            spec = get(SSH_LLAMA_PROVIDERS, "sshlama:" * remote, nothing)
+            # Lazy: a model chosen before the SSH hook got to run (or after
+            # the remote came up later) still stands the tunnel up now.
+            spec === nothing && (spec = registerSshLlamaCppRemote!(remote))
+            return spec
+        end
+        return nothing
+    end
     startswith(m, "chutes:") && return get(KNOWN_PROVIDERS, :chutes, nothing)
+    startswith(m, "openrouter:") && return get(KNOWN_PROVIDERS, :openrouter, nothing)
     startswith(m, "poolside/") && return get(KNOWN_PROVIDERS, :poolside, nothing)
     startswith(m, "ollama:") && return get(KNOWN_PROVIDERS, :ollama, nothing)
     # llamacpp: prefix — local GGUF models managed by FlootyHub.
@@ -1324,8 +2058,8 @@ grouped provider list arrives.
 function canonicalAgentModelName(model::AbstractString)::String
     m = String(model)
     isempty(strip(m)) && return m
-    for prefix in ("llamacpp:", "chutes:", "ollama:", "ssh:", "sshhub:",
-                   "poolside/")
+    for prefix in ("llamacpp:", "chutes:", "openrouter:", "ollama:", "ssh:",
+                   "sshhub:", "sshlama:", "poolside/")
         startswith(m, prefix) && return m
     end
     models = try
@@ -1339,8 +2073,25 @@ end
 
 "Local vs peer model groups for the picker. A model served both ways stays local."
 function agentModelGroups()
-    local_models = availableAgentModels()
-    peer_only = [m for m in peerAgentModels() if !(m in local_models)]
+    now = time()
+    if now - MODEL_GROUPS_REFRESH_AT[] > 15.0
+        MODEL_GROUPS_REFRESH_AT[] = now
+        Threads.@spawn begin
+            refreshAgentModels!()
+            refreshProviderGroups!()
+        end
+    end
+    local_models = lock(MODEL_LIST_LOCK) do
+        copy(MODEL_LIST_CACHE[])
+    end
+    provider_groups = lock(PROVIDER_GROUPS_LOCK) do
+        copy(PROVIDER_GROUPS_CACHE[])
+    end
+    peer_models = peerAgentModels()
+    peer_only = [m for m in peer_models if !(m in local_models)]
+    if !isempty(peer_only) && !any(g -> g.name == "FlootyCore (P2P)", provider_groups)
+        push!(provider_groups, ProviderGroup("FlootyCore (P2P)", peer_only))
+    end
     return (local_models = local_models, peer_models = peer_only,
-            providers = providerGroups())
+            providers = provider_groups)
 end

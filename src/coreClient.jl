@@ -10,6 +10,7 @@
 # reached over HTTP.
 
 import FlootyCore
+import Sockets
 
 const CORE_BASE_URL = Ref{String}("")
 const CORE_PORT = Ref{Int}(8081)
@@ -81,7 +82,20 @@ end
 Connect to an already-running node or start one embedded. Returns the node
 base URL. The node owns the Hub and P2P lifecycle from this point on.
 """
+function _ensure_iroh_services_env!()
+    !isempty(strip(get(ENV, "IROH_SERVICES_API_SECRET", ""))) && return nothing
+    path = joinpath(homedir(), ".flooty", "iroh_services.key")
+    if isfile(path)
+        try
+            ENV["IROH_SERVICES_API_SECRET"] = strip(read(path, String))
+        catch
+        end
+    end
+    return nothing
+end
+
 function ensureCoreNode!(; port::Integer=8081, hub_port::Integer=4434)
+    _ensure_iroh_services_env!()
     if CORE_EMBEDDED[] && CORE_SERVICE[] !== nothing
         FlootyStreams.set_llamacpp_base_url!(coreBaseUrl())
         return coreBaseUrl()
@@ -101,8 +115,21 @@ function ensureCoreNode!(; port::Integer=8081, hub_port::Integer=4434)
     if coreHealthy()
         CORE_EMBEDDED[] = false
     else
+        p2p_port = something(tryparse(Int, get(ENV, "FLOOTY_P2P_PORT", "")), 9091)
+        p2p_api_port = something(tryparse(Int, get(ENV, "FLOOTY_P2P_API_PORT", "")), 9092)
+        bootstrap = [String(strip(s)) for s in split(get(ENV, "FLOOTY_P2P_BOOTSTRAP", ""), ",")
+                     if !isempty(strip(s))]
+        discovery_topic = get(ENV, "FLOOTY_P2P_TOPIC", "flootycompute-nodes-v1")
+        membership = get(ENV, "FLOOTY_MEMBERSHIP_SECRET", "")
+        enable_mdns = lowercase(strip(get(ENV, "FLOOTY_P2P_MDNS", "true"))) in ("1", "true", "yes")
+        enable_relay = lowercase(strip(get(ENV, "FLOOTY_P2P_RELAY", "true"))) in ("1", "true", "yes")
         config = FlootyCore.NodeConfig(host="127.0.0.1", port=Int(port),
-                                       hub_host="127.0.0.1", hub_port=Int(hub_port))
+                                       hub_host="127.0.0.1", hub_port=Int(hub_port),
+                                       p2p_port=p2p_port, p2p_api_port=p2p_api_port,
+                                       bootstrap_peers=bootstrap,
+                                       discovery_topic=String(discovery_topic),
+                                       membership_secret=String(membership),
+                                       enable_mdns=enable_mdns, enable_relay=enable_relay)
         service, server = FlootyCore.start_node_server!(config)
         CORE_SERVICE[] = service
         CORE_SERVER[] = server
@@ -110,7 +137,285 @@ function ensureCoreNode!(; port::Integer=8081, hub_port::Integer=4434)
     end
 
     FlootyStreams.set_llamacpp_base_url!(coreBaseUrl())
+    Threads.@spawn try autostartRemoteCompute!() catch err; @debug "remote compute autostart failed" exception = err end
     return coreBaseUrl()
+end
+
+const REMOTE_CORE_PROXIES = Dict{String,String}()
+
+function ensureRemoteCore!(remote::AbstractString)::Bool
+    target = strip(String(remote))
+    isempty(target) && return false
+    haskey(REMOTE_CORE_PROXIES, target) && return true
+    listener = Sockets.listen(UInt16(0))
+    port = Int(Sockets.getsockname(listener)[2])
+    close(listener)
+    cmd = `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ExitOnForwardFailure=yes -f -N -L 127.0.0.1:$(port):127.0.0.1:8081 $target`
+    try
+        run(cmd; wait = false)
+    catch err
+        @debug "remote core tunnel failed" remote = target exception = err
+        return false
+    end
+    CORE_BASE_URL[] = "http://127.0.0.1:$(port)"
+    CORE_EMBEDDED[] = false
+    CORE_SERVICE[] = nothing
+    CORE_SERVER[] = nothing
+    REMOTE_CORE_PROXIES[target] = CORE_BASE_URL[]
+    FlootyStreams.set_llamacpp_base_url!(coreBaseUrl())
+    return true
+end
+
+const REMOTE_COMPUTE_AUTOSTART = Ref(false)
+
+function remoteComputeTargetsFile()
+    return joinpath(homedir(), ".flooty", "remote_compute_targets")
+end
+
+# Host identity for a target, ignoring an optional `user@` and any port. Two
+# entries for the same box (e.g. "arhik@host" and "host") are one target.
+_remoteComputeHost(target::AbstractString) =
+    replace(first(split(last(split(String(target), '@')), ':')), r"\s" => "")
+
+"Remove a dead/stale target from the persisted autostart list."
+function _forgetRemoteComputeTarget!(target::AbstractString)
+    path = remoteComputeTargetsFile()
+    isfile(path) || return nothing
+    try
+        kept = [x for x in eachline(path)
+                if !isempty(strip(x)) && _remoteComputeHost(strip(x)) != _remoteComputeHost(target)]
+        open(path, "w") do io
+            for x in kept
+                println(io, x)
+            end
+        end
+    catch err
+        @debug "remote compute target prune failed" remote = target exception = err
+    end
+    return nothing
+end
+
+function rememberRemoteComputeTarget!(remote::AbstractString)
+    target = strip(String(remote))
+    (isempty(target) || occursin(' ', target)) && return nothing
+    path = remoteComputeTargetsFile()
+    existing = try
+        isfile(path) ? String[strip(x) for x in eachline(path)] : String[]
+    catch
+        String[]
+    end
+    # Dedupe by host: "arhik@host" and "host" are the same target.
+    any(_remoteComputeHost(x) == _remoteComputeHost(target) for x in existing) && return nothing
+    try
+        mkpath(dirname(path))
+        open(path, "a") do io
+            println(io, target)
+        end
+    catch
+    end
+    return nothing
+end
+
+function autostartRemoteCompute!()
+    REMOTE_COMPUTE_AUTOSTART[] && return nothing
+    REMOTE_COMPUTE_AUTOSTART[] = true
+    path = remoteComputeTargetsFile()
+    isfile(path) || return nothing
+    for raw in eachline(path)
+        target = strip(raw)
+        (isempty(target) || startswith(target, "#")) && continue
+        Threads.@spawn begin
+            joined = false
+            for attempt in 1:6
+                ok = try
+                    joinRemoteCoreNetwork!(target)
+                catch err
+                    @debug "remote compute autostart join failed" remote = target attempt exception = err
+                    false
+                end
+                if ok
+                    joined = true
+                    break
+                end
+                attempt < 6 && sleep(4)
+            end
+            # A target that never joins is pruned ONLY when the host is actually
+            # unreachable (wrong/stale address such as an old link-local IP). A
+            # reachable host that failed a transient handshake stays in the list.
+            if !joined && !_remoteHostReachable(target)
+                _forgetRemoteComputeTarget!(target)
+            end
+        end
+    end
+    return nothing
+end
+
+"True if `target` accepts an ssh connection right now (cheap reachability probe)."
+function _remoteHostReachable(target::AbstractString)::Bool
+    try
+        read(pipeline(`ssh -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=accept-new $target "true"`;
+                      stdout = devnull, stderr = devnull))
+        return true
+    catch
+        return false
+    end
+end
+
+const GPU_BRIEF_CACHE = Ref("")
+const GPU_BRIEF_AT = Ref(0.0)
+const GPU_BRIEF_TTL = 3.0
+
+function _format_gpu_brief(obj, target::AbstractString = "")::String
+    obj isa AbstractDict || return ""
+    parts = String[]
+    isempty(String(target)) || push!(parts, "gpu_host=" * String(target))
+    used = get(obj, "ram_used_mb", nothing)
+    total = get(obj, "ram_total_mb", nothing)
+    if used !== nothing && total !== nothing
+        used_mb = try
+            Int(used)
+        catch
+            0
+        end
+        total_mb = try
+            Int(total)
+        catch
+            0
+        end
+        if total_mb > 0
+            pct = round(Int, 100 * used_mb / total_mb)
+            push!(parts, "gpu_mem=$(used_mb)/$(total_mb)MB ($(pct)%)")
+        end
+    end
+    util = get(obj, "gpu_util_percent", nothing)
+    util === nothing || push!(parts, "gpu_util=$(util)%")
+    temp = get(obj, "gpu_temp_c", nothing)
+    temp === nothing || push!(parts, "gpu_temp=$(temp)C")
+    loaded = get(obj, "loaded_model", nothing)
+    if loaded isa AbstractDict
+        name = String(get(loaded, "name", ""))
+        isempty(name) || push!(parts, "loaded_model=" * name)
+    end
+    slots = get(obj, "saved_slots", nothing)
+    slots isa AbstractVector && push!(parts, "saved_kv_slots=$(length(slots))")
+    isempty(parts) && return ""
+    hint = " Use POST /api/model/gpu-lease to save KV, free the GPU for an experiment, then restore the model."
+    return join(parts, ", ") * "." * hint
+end
+
+function _gpu_usage_brief_uncached()::String
+    path = remoteComputeTargetsFile()
+    if isfile(path)
+        for raw in eachline(path)
+            target = strip(raw)
+            (isempty(target) || startswith(target, "#")) && continue
+            response = try
+                read(`ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new $target "curl -sS --max-time 5 http://127.0.0.1:4434/api/gpu"`, String)
+            catch
+                ""
+            end
+            isempty(response) && continue
+            obj = try
+                JSON.parse(response; dicttype = Dict{String,Any})
+            catch
+                nothing
+            end
+            brief = obj === nothing ? "" : _format_gpu_brief(obj, target)
+            isempty(brief) || return brief
+        end
+    end
+    response = try
+        String(HTTP.get("http://127.0.0.1:4434/api/gpu"; readtimeout = 3000, retry = false).body)
+    catch
+        ""
+    end
+    isempty(response) && return ""
+    obj = try
+        JSON.parse(response; dicttype = Dict{String,Any})
+    catch
+        nothing
+    end
+    return obj === nothing ? "" : _format_gpu_brief(obj)
+end
+
+"Short live GPU/loaded-model status for agent context; never blocks the caller thread."
+function gpuUsageBrief()::String
+    now = time()
+    cached = GPU_BRIEF_CACHE[]
+    if !isempty(cached) && now - GPU_BRIEF_AT[] <= GPU_BRIEF_TTL
+        return cached
+    end
+    task = Threads.@spawn try
+        _gpu_usage_brief_uncached()
+    catch
+        ""
+    end
+    brief = String(fetch(task))
+    if !isempty(brief)
+        GPU_BRIEF_CACHE[] = brief
+        GPU_BRIEF_AT[] = now
+    end
+    return isempty(brief) ? cached : brief
+end
+
+function joinRemoteCoreNetwork!(remote::AbstractString)::Bool
+    target = strip(String(remote))
+    isempty(target) && return false
+    ticket = ""
+    for attempt in 1:4
+        raw = try
+            # Prefer the LIVE ticket from the running node (reflects its current
+            # addresses); fall back to the ticket file written at its startup.
+            read(`ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new $target "curl -sS --max-time 15 http://127.0.0.1:8081/control/ticket 2>/dev/null || cat ~/.flooty/remote_ticket"`, String)
+        catch err
+            @debug "remote core ticket query failed" remote = target attempt exception = err
+            ""
+        end
+        if !isempty(raw)
+            ticket = if startswith(strip(raw), "{")
+                try
+                    String(get(JSON.parse(raw), "ticket", ""))
+                catch
+                    ""
+                end
+            else
+                strip(raw)
+            end
+            isempty(ticket) || break
+        end
+        attempt < 4 && sleep(2)
+    end
+    isempty(ticket) && return false
+    try
+        joinCoreNetwork(ticket)
+        # The join is asynchronous: the peer dials and connects a few seconds
+        # later, so refresh the model caches AFTER peers appear (otherwise the
+        # picker keeps a stale empty peer-model list and "remote models" look
+        # unavailable even though the node has them).
+        Threads.@spawn begin
+            for _ in 1:15
+                status = try
+                    coreStatus()
+                catch
+                    Dict{String,Any}()
+                end
+                if !isempty(get(status, "peers", Any[]))
+                    try; refreshPeerModels!(); catch; end
+                    try; refreshProviderGroups!(); catch; end
+                    try; refreshAgentModels!(); catch; end
+                    # P2P is the only automatic default: as soon as a peer
+                    # advertises models, pin it (if the user hasn't chosen).
+                    try; adoptP2PDefault!(); catch; end
+                    break
+                end
+                sleep(1)
+            end
+        end
+        return true
+    catch err
+        @debug "remote core network join failed" remote = target exception = err
+        return false
+    end
 end
 
 """
@@ -131,6 +436,28 @@ function coreChat(model::AbstractString, messages; stream::Bool=false,
     provider = FlootyStreams.OllamaProvider(baseURL=root, timeout=120)
     return FlootyStreams.chat(provider, messages, String(model), stream,
                               format, options, tools)
+end
+
+"Hot/cold/cached status for models from the active node's hub."
+function coreModelStatus()::Dict{String,String}
+    status = Dict{String,String}()
+    ps = try
+        _coreRequest("GET", "/api/ps"; timeout = 5.0)
+    catch
+        return status
+    end
+    for m in get(ps, "models", Any[])
+        name = String(get(m, "name", ""))
+        isempty(name) || (status[name] = "hot")
+    end
+    for slot in get(ps, "slots", Any[])
+        name = String(get(slot, "name", ""))
+        if isempty(name) || haskey(status, name)
+            continue
+        end
+        status[name] = "cached"
+    end
+    return status
 end
 
 function coreStatus()
@@ -209,4 +536,61 @@ function stopCoreNode!()
     CORE_SERVICE[] = nothing
     CORE_EMBEDDED[] = false
     return true
+end
+
+# ─── Live peer/model watcher ──────────────────────────────────────────────────
+# P2P membership is dynamic: a peer can join/leave and its advertised models can
+# change at ANY time. Poll the node's model set cheaply; when it changes, refresh
+# the caches, adopt a P2P default if nothing is chosen yet, and tell the page to
+# re-render its model pickers. This replaces the old startup-only snapshot that
+# left the picker stuck on "no models" until the app restarted.
+const PEER_WATCH_STARTED = Ref(false)
+const PEER_WATCH_SIG = Ref("\u0000")
+
+function _modelSetSignature()::String
+    models = try
+        coreModels()
+    catch
+        return ""
+    end
+    names = String[]
+    for m in models
+        n = String(get(m, "name", ""))
+        isempty(n) || push!(names, n)
+    end
+    return join(sort!(names), "\n")
+end
+
+"""
+    startPeerModelWatcher!(; interval = 10.0)
+
+Start (once) a background task that keeps the model list in sync with live P2P
+membership. On any change to the node's model set it refreshes peer models,
+adopts a P2P model as the default when none is chosen, and pushes a refresh to
+the page's model pickers. Deliberately low-frequency and avoids network-wide
+provider re-probing so it never starves the UI thread.
+"""
+function startPeerModelWatcher!(; interval::Real = 10.0)
+    PEER_WATCH_STARTED[] && return nothing
+    PEER_WATCH_STARTED[] = true
+    Threads.@spawn begin
+        while true
+            sleep(interval)
+            try
+                sig = _modelSetSignature()
+                if sig != PEER_WATCH_SIG[]
+                    PEER_WATCH_SIG[] = sig
+                    try; refreshPeerModels!(); catch; end
+                    try; migrateStaleP2PSelection!(); catch; end
+                    try; adoptP2PDefault!(); catch; end
+                    wv = try; activeTerminalUiWebview(); catch; nothing; end
+                    wv === nothing ||
+                        (try; FlootyPTYLayer.refreshModelPickersUi(wv); catch; end)
+                end
+            catch err
+                @debug "peer model watcher failed" exception = err
+            end
+        end
+    end
+    return nothing
 end

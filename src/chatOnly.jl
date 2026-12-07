@@ -219,10 +219,33 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                 end
                 nothing
             end
+            # Content streaming: emit answer tokens as they arrive so the chat
+            # bubble types live. Coalesced like thinking so we do not eval! once
+            # per token. The final `AgentTextEvent` REPLACES this bubble with the
+            # parsed answer (see pushChat in the page).
+            contentPending = Ref("")
+            contentFlushedAt = Ref(0.0)
+            function flushContentBuf()
+                chunk = contentPending[]
+                isempty(chunk) && return 0
+                contentPending[] = ""
+                wv === nothing || pushAgentEventToWindow(wv,
+                    AgentTextDeltaEvent(sess.id, chunk))
+                contentFlushedAt[] = time()
+                return length(chunk)
+            end
+            onContent = chunk -> begin
+                contentPending[] *= chunk
+                if time() - contentFlushedAt[] >= 0.15 ||
+                   ncodeunits(contentPending[]) >= 400
+                    flushContentBuf()
+                end
+                nothing
+            end
             fn = CHAT_COMPLETE[]
             if fn === nothing
                 fn = makeCompleteFn(sessionCfg, sessionCfg.actorModel;
-                    onThinking = onThinking)
+                    onThinking = onThinking, onContent = onContent)
             end
             msgs = chatTurnMessages(sess)
             isempty(strip(String(pdf_selection))) || push!(msgs, OllamaMessage(role = "system", content = "SELECTED PDF TEXT:\n" * String(pdf_selection)))
@@ -242,6 +265,7 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                 wv, AgentProgressEvent(sess.id, "thinking…"))
             reply = _offthread(() -> fn(msgs))
             flushThinkingBuf()
+            flushContentBuf()
             thinking = strip(extractThinking(reply))
             if !isempty(thinking) && !thinkingSeen[]
                 thinkingSeen[] = true
@@ -272,6 +296,7 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                               "a terminal, or {\"reply\":\"…\"} to answer. " *
                               "Never reply with reasoning only."))
                 reply = _offthread(() -> fn(retry))
+                flushContentBuf()
                 thinking = strip(extractThinking(reply))
                 if !isempty(thinking) && !thinkingSeen[]
                     thinkingSeen[] = true

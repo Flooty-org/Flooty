@@ -1368,7 +1368,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                           reasoningField::AbstractString = DEFAULT_REASONING_FIELD,
                           maxTokens::Integer = DEFAULT_MAX_OUTPUT_TOKENS, jsonMode::Bool = false,
                           onThinking = nothing, onContent = nothing,
-                          onThinkingDone = nothing)::String
+                          onThinkingDone = nothing, onProgress = nothing)::String
     # Reasoning often finishes seconds before the answer/action; flush the tail
     # as soon as content starts so the UI does not update it much later.
     thinking_done = Ref(false)
@@ -1385,7 +1385,8 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
         wire = startswith(String(model), "llamacpp:") ? stripProviderPrefix(model) : String(model)
         opts = Dict{String,Any}("temperature" => Float64(temperature),
                                  "num_predict" => Int(maxTokens))
-        ch = coreChat(wire, messages; stream=true, format=nothing, options=opts)
+        ch = coreChat(wire, messages; stream=true, format=nothing, options=opts,
+                      onStatus = onProgress)
         out = IOBuffer()
         thinkBuf = IOBuffer()
         toolCalls = nothing
@@ -1624,7 +1625,8 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                maxTokens::Integer = cfg.maxOutputTokens,
                jsonMode::Bool = false,
                onThinking = nothing, onContent = nothing,
-               onThinkingDone = nothing, stream::Bool = true) =
+               onThinkingDone = nothing, onProgress = nothing,
+               stream::Bool = true) =
     messages -> begin
         # NO DEFAULTS: an unselected model is a deliberate no-op, never a hidden
         # cloud model. Callers (agent/monitors) treat "" as "nothing to say".
@@ -1653,7 +1655,8 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                                         jsonMode = jsonMode,
                                         onThinking = onThinking,
                                         onContent = onContent,
-                                        onThinkingDone = onThinkingDone)
+                                        onThinkingDone = onThinkingDone,
+                                        onProgress = onProgress)
             catch err
                 cause = try
                     e = err isa TaskFailedException ? err.task.exception : err
@@ -1661,7 +1664,11 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                 catch
                     string(typeof(err))
                 end
-                @warn "[stream-fallback] model=$model baseUrl=$baseUrl: $cause" exception = err
+                e0 = err isa TaskFailedException ? err.task.exception : err
+                transient = e0 isa HTTP.ConnectError ||
+                            (e0 isa Base.IOError && occursin("refused", e0.msg))
+                transient ||
+                    @warn "[stream-fallback] model=$model baseUrl=$baseUrl: $cause" exception = err
             end
         end
         return chatCompletion(baseUrl, wire, messages;

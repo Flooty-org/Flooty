@@ -423,18 +423,45 @@ end
 Send a completion through the node. Embedded nodes are called directly; an
 external node is reached through its Ollama-compatible HTTP surface.
 """
+"""
+    _wait_for_core!(onStatus; timeoutS = 90) -> Bool
+
+Block until the node is healthy, starting it if needed. Reports progress (e.g.
+"backend starting / precompiling…") through `onStatus` so the UI shows a spinner
+instead of a spurious error. Returns false on timeout.
+"""
+function _wait_for_core!(onStatus = nothing; timeoutS::Real = 90.0)
+    healthy() = try coreHealthy() catch; false end
+    healthy() && return true
+    onStatus === nothing || onStatus("starting backend (precompiling)…")
+    try ensureCoreNode!() catch err; @debug "ensureCoreNode! during wait failed" exception = err end
+    deadline = time() + Float64(timeoutS)
+    announced_model = false
+    while time() < deadline
+        healthy() && return true
+        sleep(1.0)
+    end
+    return healthy()
+end
+
 function coreChat(model::AbstractString, messages; stream::Bool=false,
-                  format=nothing, options=nothing, tools=nothing)
-    if CORE_EMBEDDED[] && CORE_SERVICE[] !== nothing &&
-       CORE_SERVICE[].router !== nothing
-        return FlootyStreams.chat(CORE_SERVICE[].router, messages, String(model),
+                  format=nothing, options=nothing, tools=nothing, onStatus = nothing)
+    # Prefer the IN-PROCESS router whenever it exists — regardless of the
+    # CORE_EMBEDDED flag. That flag can go stale (or be cleared by a remote-core
+    # tunnel) while the embedded node is still the right backend; routing through
+    # it avoids a needless HTTP hop to 127.0.0.1:8081 (which breaks if the node
+    # is momentarily down → ECONNREFUSED).
+    service = CORE_SERVICE[]
+    if service !== nothing && service.router !== nothing
+        return FlootyStreams.chat(service.router, messages, String(model),
                                   stream, format, options, tools)
     end
+    # No in-process router: use the node's OPENAI-COMPATIBLE HTTP surface,
+    # WAITING for the node/precompile instead of failing fast.
+    _wait_for_core!(onStatus)
     root = coreBaseUrl()
     isempty(strip(root)) && error("FlootyCore is not serving at a known URL")
-    # The node (and the Hub behind it) is OpenAI-compatible. Use the OpenAI
-    # provider so /v1/chat/completions is used for Hub-backed models instead of
-    # the Ollama /api/chat surface.
+    onStatus === nothing || onStatus("waiting for the model…")
     provider = FlootyStreams.OpenAIProvider(baseURL = root * "/v1", timeout = 120)
     return FlootyStreams.chat(provider, messages, String(model), stream,
                               format, options, tools)

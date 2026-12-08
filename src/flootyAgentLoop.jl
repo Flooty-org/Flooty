@@ -81,6 +81,7 @@ and nothing else (no markdown fence):
 {"action":"workspaceWrite","folder_id":"<uuid>","path":"<relative-or-absolute-inside-folder>","content":"<text>"}   write a file (write permission)
 {"action":"workspaceSearch","query":"<substring>","folder_id":"<uuid-optional>"}   search files (read permission)
 {"action":"mcp","tool":"mcp_<server>__<tool>","arguments":{...}}   call an MCP tool (Blender, etc.)
+{"action":"openFile","folder_id":"<uuid-optional>","path":"<relative-or-absolute>"}   open a file in the editor so the user can SEE it (use whenever the user mentions a file that is not already open — do this before/instead of only reading it)
 {"action":"feedback","title":"<t>","body":"<b>","kind":"info|warn|interrupt"}
 {"action":"done","summary":"<what was accomplished>"}
 WORKSPACE ROOT: the root follows the terminal cwd until your FIRST prompt. On that first prompt the current directory is pinned as the root. After pinning, do not move the root; if you need another directory, request it and it will appear in the workspace attention pane for human approval.
@@ -688,6 +689,10 @@ struct MCPAction <: AbstractAction
     tool::String
     arguments::Dict{String,Any}
 end
+struct OpenFileAction <: AbstractAction
+    folder_id::String
+    path::String
+end
 struct UnknownAction     <: AbstractAction; kind::String; end
 
 function _mcp_arguments(obj)
@@ -738,6 +743,8 @@ function parseAction(obj)::AbstractAction
     (kind == "mcp" || kind == "mcpCall") && return MCPAction(
         getstr(obj, "tool"),
         _mcp_arguments(obj))
+    (kind == "openFile" || kind == "open") && return OpenFileAction(
+        getstr(obj, "folder_id"), getstr(obj, "path"))
     return UnknownAction(kind)
 end
 
@@ -1562,6 +1569,62 @@ function performAction!(ctx::LoopContext, action::WorkspaceSearchAction,
     end
     push!(ctx.messages, OllamaMessage(role = "user", content = "ACTION RESULT: " *
         (ok ? "ok" : "ERROR") * "\n" * text))
+    return :continue
+end
+
+function performAction!(ctx::LoopContext, action::OpenFileAction,
+                        ::TerminalSnapshot)::Symbol
+    key = _workspaceKey(ctx.sess)
+    sid = string(ctx.sess.id)
+    loopTool(ctx, "openFile", string(action.folder_id, ":", action.path))
+    openPath = String(action.path)
+    content = ""
+    ok = false
+    # Prefer the remote workspace bridge (SSH sessions); it resolves and reads
+    # the file on the remote host. Returns nothing for a local session.
+    res = try
+        remoteWorkspaceCall(sid, "workspaceReadFile",
+            Dict{String,Any}("terminal_id" => sid,
+                             "folder_id" => String(action.folder_id),
+                             "path" => String(action.path)))
+    catch
+        nothing
+    end
+    if res isa NamedTuple || res isa AbstractDict
+        pick(k, d) = res isa NamedTuple ? get(res, Symbol(k), d) :
+                     get(res, k, get(res, Symbol(k), d))
+        ok = pick("success", false) === true
+        content = String(pick("content", ""))
+        p = String(pick("path", ""))
+        isempty(p) || (openPath = p)
+    else
+        ws = ensureWorkspace!(key)
+        folderObj = isempty(String(action.folder_id)) ? nothing :
+                    folderById(ws, String(action.folder_id))
+        if folderObj !== nothing
+            openPath = isabspath(openPath) ? openPath : joinpath(String(folderObj.path), openPath)
+        else
+            openPath = isabspath(openPath) ? openPath : abspath(expanduser(openPath))
+        end
+        ok, content = readWorkspaceFile(key, action.folder_id, action.path; maxBytes = 2_000_000)
+    end
+    if ok
+        try
+            launchEditorSession!(sid; path = openPath,
+                name = basename(openPath), content = content)
+            loopToolResult(ctx, true, "opened " * openPath)
+            push!(ctx.messages, OllamaMessage(role = "user",
+                content = "ACTION RESULT: ok\nopened " * openPath * " in the editor"))
+        catch err
+            loopToolResult(ctx, false, sprint(showerror, err))
+            push!(ctx.messages, OllamaMessage(role = "user",
+                content = "ACTION RESULT: ERROR — could not open: " * sprint(showerror, err)))
+        end
+    else
+        loopToolResult(ctx, false, "could not read file")
+        push!(ctx.messages, OllamaMessage(role = "user",
+            content = "ACTION RESULT: ERROR — could not open " * openPath))
+    end
     return :continue
 end
 

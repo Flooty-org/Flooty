@@ -556,12 +556,9 @@ const REMOTE_JOIN_RETRY_S = 30.0
 function _retryRemoteComputeJoins!()
     time() - REMOTE_JOIN_RETRY_AT[] < REMOTE_JOIN_RETRY_S && return nothing
     REMOTE_JOIN_RETRY_AT[] = time()
-    peers = try
-        get(coreStatus(), "peers", Any[])
-    catch
-        Any[]
-    end
-    isempty(peers) || return nothing
+    # No "peers empty" guard: each remote restart mints a NEW node id, so the
+    # old peer stays in the local set while the new one is missing. Joining is
+    # idempotent (verify + set insert), so just retry every target periodically.
     path = remoteComputeTargetsFile()
     isfile(path) || return nothing
     for raw in eachline(path)

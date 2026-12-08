@@ -1,23 +1,31 @@
 module Flooty
 
 using Dates
+using Base64
 using UUIDs
+import FlootyPDF
+import FlootyEditor
+import FlootyTypst
+import FlootyWebViews
 using FlootyPTYLayer
 import FlootySessions
 import FlootyHub
+import FlootyMCP
 import FlootyAbstract
-using FlootyAbstract: AbstractMessage, AbstractPersistable, AbstractPersistenceBackend
+using FlootyAbstract: AbstractMessage, AbstractPersistable, AbstractPersistenceBackend,
+    AbstractSessionLayer, SessionLayerDescriptor, register_session_layer!
 using FlootyBase: MessageItem
 using FlootyStreams: OllamaMessage, OllamaToolCall, OllamaToolCallFunction
 import FlootyStreams
 using FlootyPTYLayer: ReplSession, startReplSession, agentWriteAndWait, closeSession!
-using StructTypes
+using StructUtils
 using JSON
 import FlootyPersistence
 using FlootyPersistence: JSONBackend
 
 include("conversation.jl")          # per-session transcript (the app owns it)
 include("journal.jl")               # append-only event journal (SQLite now, Arrow later)
+include("timeline.jl")             # branch/outcome projections over the journal
 include("coreClient.jl")             # headless node client (models, P2P, sharing)
 include("flootyOllamaClient.jl")
 include("promptDecision.jl")
@@ -29,11 +37,49 @@ include("flootyAgentRunner.jl")
 include("sessions.jl")              # the session tree (root chat session)
 include("chatOnly.jl")              # the conversation before any terminal exists
 include("browserSession.jl")        # a live web panel + its driver
+include("pdfSession.jl")            # PDF session sharing the child panel surface
+include("typstSession.jl")          # compound typst editor/PDF session
+include("typstTurn.jl")             # typst editor compound agent turn (editor VIEW + actions)
+include("fileTreeSession.jl")         # standalone file tree session
+include("sessionLayers.jl")        # dynamic layer descriptors for chat/terminal/browser/pdf
+include("sessionGraph.jl")          # main/utility roles, ownership and capability edges
 include("flootyTrajectoryMonitor.jl")
 include("sessionReattach.jl")
 include("userPreferences.jl")
+include("workspace.jl")
+include("worldSession.jl")
+include("workspaceUiBindings.jl")
+include("preview.jl")
+include("sessionUiBindings.jl")
+include("pdfUiBindings.jl")
+include("documentUiBindings.jl")
+include("workspaceProvider.jl")    # local/remote workspace backing
+include("workspaceView.jl")          # per-session workspace views
+include("remoteFs.jl")              # thin remote filesystem agent/client
+include("workspaceRemote.jl")       # remote workspace provider transport
+include("workspaceRemoteSession.jl") # remote workspace folders and lazy UI tree
+include("mainSession.jl")              # root orchestrator and per-main context
 include("logBridge.jl")             # @warn/@error -> chat transcript
 include("app.jl")                   # the application: entry point + state
+
+function prewarmSessionTerminalHooks!()
+    sess = try
+        FlootyPTYLayer.startReplSession(FlootyPTYLayer.defaultTerminalCmd(); waitPrompt = false)
+    catch err
+        @debug "flooty: terminal hook warmup spawn failed" exception = err
+        return nothing
+    end
+    try
+        FlootyPTYLayer.runSessionTerminalHooks!(sess; parent_id = "__warmup__",
+                                               kind = :terminal, remote = "")
+    catch err
+        @debug "flooty: terminal hook warmup failed" exception = err
+    finally
+        try; FlootyPTYLayer.closeSession!(sess); catch; end
+        try; unlinkTerminalSession!(FlootyPTYLayer.sessionIdFor(sess)); catch; end
+    end
+    return nothing
+end
 
 function __init__()
     # EVERY new terminal gets its own ambient monitor + standing agent —
@@ -47,15 +93,20 @@ function __init__()
             # ROOT of its own — the app boots with the chat session as the
             # default root, and Ctrl+Shift+R adds sibling roots.
             root = ensureRootChatSession!()
-            pid = if isempty(parent_id)
+            pid = if !isempty(parent_id)
+                String(parent_id)
+            elseif mainSessionsEnabled()
+                # Main-session mode: every parentless terminal is a top-level
+                # main; the chat root stays a utility and is not a parent.
+                nothing
+            else
                 # The FIRST terminal of the chat-only boot adopts the chat's
                 # thread (the conversation continues); a later one is a root.
                 CHAT_THREAD_ADOPTED[] ? nothing : root.id
-            else
-                String(parent_id)
             end
+            remote = String(remote)
             registerTerminalSession!(sess; parent_id = pid,
-                                    kind = Symbol(kind), remote = String(remote))
+                                    kind = :terminal, remote = remote)
             # The FIRST terminal adopts the chat-only conversation, so its agent
             # continues from what the user already discussed. Later terminals
             # start clean: a copied main chat made a new pane resume an earlier
@@ -71,31 +122,30 @@ function __init__()
             # SSH terminals: register the remote as an Ollama provider so the
             # picker can list models over `ssh user@host ollama list`. Also
             # register a FlootyHub provider for models managed by flootyhub on
-            # the remote machine (list via `ssh remote flootyhub list`).
-            if Symbol(kind) == :ssh && !isempty(String(remote))
-                try
-                    registerSshOllamaRemote!(String(remote))
-                catch err
-                    @debug "registerSshOllamaRemote! failed" exception = err
-                end
-                try
-                    registerSshFlootyHubRemote!(String(remote))
-                catch err
-                    @debug "registerSshFlootyHubRemote! failed" exception = err
-                end
-                try
-                    lock(PROVIDER_GROUPS_LOCK) do
-                        PROVIDER_GROUPS_AT[] = 0.0
-                    end
-                    refreshProviderGroups!()
-                catch err
-                    @debug "refreshProviderGroups failed" exception = err
+            # the remote machine (list via `ssh remote flootyhub list`), and a
+            # plain llama.cpp provider when the remote runs llama-server
+            # (port auto-detected over ssh; see registerSshLlamaCppRemote!).
+            if !isempty(remote)
+                # SSH provider/tunnel setup can take seconds (ssh -L, remote
+                # port scans, remote model-list probes). It must not block the
+                # terminal tab from becoming interactive.
+                let remote = String(remote)
+                    Threads.@spawn registerSshModelProviders!(remote)
                 end
             end
-            startMonitor!(sess)
-            startTrajectoryMonitor!(sess)
-            startAgentRunner!(sess)
-            @debug string("[flooty] auto-attached monitor + standing agent to " *
+            # Monitor startup scans the terminal tail and pushes UI events.
+            # Do it off the terminal-creation thread so a large SSH banner or
+            # slow webview cannot make the new tab untypeable.
+            @async begin
+                try
+                    startMonitor!(sess)
+                    startTrajectoryMonitor!(sess)
+                    startAgentRunner!(sess)
+                catch err
+                    @debug "Flooty: async monitor attach failed" exception = err
+                end
+            end
+            @debug string("[flooty] queued monitor + standing agent attach for " *
                     "new session (pid ", sess.pty.pid, ")")
         catch err
             @debug "Flooty: auto-attach failed" exception = err
@@ -105,16 +155,49 @@ function __init__()
     # about models, so the agent side answers for them.
     FlootyPTYLayer.addAgentModelHooks!(agentModelState, selectAgentModel,
                                        selectMonitorModel, selectDecisionModel)
-    FlootyPTYLayer.addChatOnlyHandler!(chatSessionTurn!)
-    FlootyPTYLayer.addNewChatHandler!(newChatSessionHandler)
-    FlootyPTYLayer.addChatCloseHandler!(closeChatSession!)
-    FlootyPTYLayer.addNewBrowserHandler!(newBrowserSessionHandler)
-    FlootyPTYLayer.addBrowserNavigateHandler!(browserNavigateHandler)
+    FlootyPTYLayer.addWebviewHook!(wv -> register_workspace_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
+    FlootyPTYLayer.addWebviewHook!(wv -> register_preview_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
+    FlootyPTYLayer.addSessionCwdHook!((sess, path) -> updateTerminalWorkspaceRoot!(sess, path))
+    FlootyPTYLayer.addSessionInputHook!() do id, bytes
+        try detectSshCommandInput!(id, bytes) catch err; @debug "ssh command input detection failed" exception = err end
+        # Newline-gated: buffers the typed line and only applies on Enter, so it
+        # never updates the workspace root mid-typing (the per-keystroke bug was
+        # the monitor's tail-scan, now removed). This is the cd-following path.
+        try detectRemoteCdInput!(id, bytes) catch err; @debug "remote cd input detection failed" exception = err end
+        ts = sessionForId(id)
+        if ts isa TerminalSession && ts.repl !== nothing
+            try detectRemoteTerminal!(ts.repl) catch err; @debug "ssh detection on input failed" exception = err end
+        end
+        return nothing
+    end
+    FlootyPTYLayer.addWebviewHook!(wv -> FlootyEditor.register_ui_bindings!(
+        FlootyWebViews.WebViewBridge(wv);
+        new_session_handler = newEditorSessionHandler,
+        event_handler = editorEventHandler,
+        list_handler = editorFileListHandler,
+        toggle_handler = editorToggleDirectoryHandler,
+        review_handler = editorReviewHandler,
+        git_diff_handler = editorGitDiffHandler,
+        read_handler = readEditorDocument))
+    FlootyPTYLayer.addWebviewHook!(wv -> register_pdf_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
+    FlootyPTYLayer.addWebviewHook!(wv -> register_document_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
+    FlootyPTYLayer.addWebviewHook!(wv -> register_session_ui_bindings!(
+        FlootyWebViews.WebViewBridge(wv), FlootyPTYLayer.PTYSessionUI(wv)))
+    FlootyPTYLayer.addWebviewHook!(wv -> register_world_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
+    FlootyPTYLayer.addAssetMount!("/viewer/", FlootyPDF.pdf_assets())
+    try
+        mkpath(PDF_THUMB_ROOT)
+        FlootyPTYLayer.addAssetMount!("/pdf-thumbs/", PDF_THUMB_ROOT)
+    catch err
+        @debug "pdf thumbnail mount failed" exception = err
+    end
+    FlootyPTYLayer.addAssetMount!("/editor/", FlootyEditor.editor_assets())
+    registerSessionLayers!()
+    registerSessionGraphMeta!()
     FlootyPTYLayer.addChatSessionProvider!(function ()
         ensureRootChatSession!()
         return rootChatSession().id
     end)
-    FlootyPTYLayer.addChatInteractionHandler!(chatInteractionTrace!)
     FlootyPTYLayer.addSessionTerminalCloseHook!(unlinkTerminalSession!)
     # The tree navigation's "make this my parent": the page moved the pane,
     # the app moves the session's edge so its tree agrees.
@@ -132,6 +215,7 @@ function __init__()
             @warn "reconnect reattach failed" exception = err
         end
     end
+    @async try prewarmSessionTerminalHooks!() catch err; @debug "flooty: terminal hook prewarm failed" exception = err end
 end
 
 export activateReplTool!, activeReplSession, deactivateReplTool!,
@@ -141,7 +225,9 @@ export activateReplTool!, activeReplSession, deactivateReplTool!,
     selectDecisionModel,
     pushMonitorNote!, takeMonitorNotes!, setAgentBrief!, agentBriefFor,
     agentBriefPrompt, chatOnlyTurn!, seedChatThreadInto!,
-    ChatSession, TerminalSession, BrowserSession, ensureRootChatSession!, rootChatSession,
+    ChatSession, TerminalSession, TerminalTransport, LocalTerminalTransport,
+    SSHTerminalTransport, terminal_transport, is_ssh_transport,
+    BrowserSession, PDFSession, AbstractPanelSession, AbstractSession, ensureRootChatSession!, rootChatSession,
     sessionForId, registerTerminalSession!, unlinkTerminalSession!,
     publishTerminalStatus!,
     SessionTrace, pushTraceToParent!, takeParentNotes!, steerSession!,
@@ -157,6 +243,16 @@ export activateReplTool!, activeReplSession, deactivateReplTool!,
     parseChatReply, launchChatTerminal!, launchChildChat!, newRootChatSession!,
     newChatSessionHandler, closeChatSession!, launchBrowserSession!, newBrowserSessionHandler,
     browserNavigateHandler, browserTurnFor!, BROWSER_COMPLETE, chatTurnFor!,
+    PDFSession, launchPdfSession!, newPdfSessionHandler, pdfNavigateHandler,
+    CanvasSession, WorldSession, launchCanvasSession!, launchWorldSession!,
+    sessionRole, sessionContextKind, sessionProviders, registerUtility!, utilityOwner,
+    timelineBranchIds, timelineEvents, createTimelineBranch!, timelineOutcome!,
+    timelineProjection, timelineContext,
+    connectUtilities!, utilityNeighbors, announceCapability!, capabilitiesOf,
+    subscribeUtilityEvent!, publishUtilityEvent!, invokeUtility!, mainChildren,
+    utilityChildren,
+    pdfLoadPathHandler,
+    pdfTurnFor!, startPdfMonitor!,
     chatSessionTurn!, RUNNER_COMPLETE,
     Conversation, conversationFor, conversationKey, conversationContext,
     conversationTranscript, recordAgentEvent!, conversations, forgetConversation!,
@@ -170,7 +266,8 @@ export activateReplTool!, activeReplSession, deactivateReplTool!,
     sessionModelConfig, setSessionModel!, forgetSessionModel!,
     resolveProviderForModel, stripProviderPrefix, ProviderSpec, ProviderGroup,
     registerSshOllamaRemote!, registerSshFlootyHubRemote!, listSshOllamaModels,
-    listSshFlootyHubModels, refreshProviderGroups!,
+    listSshFlootyHubModels, registerSshLlamaCppRemote!, listSshLlamaCppModels,
+    sshFlootyHubModelEntries, refreshProviderGroups!,
     agentModelGroups, providerGroups,
     CONTEXT_COMPACT_AT, CONTEXT_KEEP_LAST, DEFAULT_CONTEXT_LENGTH,
     AgentApp, agentApp, runAgentApp, appConversation, appConversations,
@@ -179,7 +276,27 @@ export activateReplTool!, activeReplSession, deactivateReplTool!,
     AgentFeedback, TerminalSnapshot, agentSnapshot, inputTargetFor,
     InputTarget, pushPopup!,
     resolveSplitTarget,
-    startAgentRunner!, stopAgentRunner!, agentRunnerRunning, agentRunnerBusy
+    startAgentRunner!, stopAgentRunner!, agentRunnerRunning, agentRunnerBusy,
+    Workspace, WorkspaceFolder, WorkspaceSession,
+    workspaceFor, ensureWorkspace!, addWorkspaceFolder!, removeWorkspaceFolder!,
+    listWorkspaceFolders, listWorkspaceFolderInfos, folderPermissions,
+    hasFolderPermission, isFolderLocked, toggleWorkspacePermission!,
+    workspaceSummary, readWorkspaceFile, writeWorkspaceFile, listWorkspaceFiles,
+    searchWorkspaceFiles, workspaceUIState, workspaceUIAdd, workspaceUIAddPath,
+    workspaceUIRemove,
+    workspaceFilesUI, workspaceChangeStatus,
+    workspaceCommandPermitted, ensureDefaultWorkspace!, workspaceLayout,
+    workspaceUIToggle, workspaceUISummary, folderInfo, folderInfoPublic,
+    workspaceUIStateView, workspaceFilesUIView, recordPdfRecent!, pdfRecentContext,
+    RemoteSSHWorkspaceProvider,
+    WorkspaceProvider, LocalWorkspaceProvider, RemoteSSHWorkspaceProvider,
+    providerKind, providerLabel, registerWorkspaceProvider!, workspaceProviderFor,
+    clearWorkspaceProvider!, remoteWorkspaceEnabled, remoteWorkspacePing!,
+    remoteWorkspaceDescribe, remoteWorkspaceList, remoteWorkspaceTree,
+    remoteWorkspaceRead, remoteWorkspaceWrite,
+    RemoteFileSystem, connectRemoteFileSystem, closeRemoteFileSystem,
+    remoteFsRequest, remoteFsPing, remoteFsList, remoteFsRead, remoteFsWrite,
+    remoteFsWatch, run_remote_fs_agent, run_remote_fs_agent_cli
 
 
 # Eagerly populate the static provider registry so resolveProviderForModel and
@@ -247,6 +364,7 @@ function agentModelsForRole(role::AbstractString)
     # Remote FlootyHub servers can carry their own role-tagged models. They use
     # the CLI's JSON output so the section headings (`Chat models:`, ...) never
     # leak into the model list; roles default to chat only when untagged.
+    # Remote llama.cpp servers carry no tags — their models are offered as chat.
     try
         for r in lock(SSH_REMOTES_LOCK) do
             collect(SSH_HUB_REMOTES)
@@ -260,7 +378,30 @@ function agentModelsForRole(role::AbstractString)
     catch err
         @debug "agentModelsForRole: remote FlootyHub unavailable" exception = err
     end
+    try
+        for r in lock(SSH_REMOTES_LOCK) do
+            collect(SSH_LLAMA_REMOTES)
+        end
+            "chat" == role && append!(out, listSshLlamaCppModels(r))
+        end
+    catch err
+        @debug "agentModelsForRole: remote llama.cpp unavailable" exception = err
+    end
     return sort!(unique!(out))
+end
+
+function _modelTarget(sessionId::AbstractString)
+    sid = String(sessionId)
+    sess = try FlootyPTYLayer.sessionForTerminalId(sid) catch; nothing end
+    sess === nothing && (sess = sessionForId(sid))
+    if sess !== nothing && sessionRole(sess) === :utility
+        owner = utilityOwner(sid)
+        if !isempty(owner)
+            main = sessionForId(owner)
+            return (main === nothing ? sess : main, owner)
+        end
+    end
+    return (sess, sid)
 end
 
 """
@@ -271,13 +412,73 @@ What the UI's model picker shows FOR ONE TAB: the model that tab's session runs
 id answers with the process default, which is what a tab that never chose one
 uses. Per-TAB models: two terminals can run different models at the same time.
 """
-function agentModelState(sessionId::AbstractString = "")
-    sess = try
-        FlootyPTYLayer.sessionForTerminalId(String(sessionId))
-    catch
-        nothing
+# Remote workspace model state is a UI-thread hot path (the model picker reads it
+# on every open). Cache it and refresh in the background: a slow SSH bridge must
+# never block the picker for up to two 2s timeouts.
+const REMOTE_MODEL_STATE_CACHE = Dict{String,Any}()
+const REMOTE_MODEL_STATE_AT = Dict{String,Float64}()
+const REMOTE_MODEL_STATE_LOCK = ReentrantLock()
+const REMOTE_MODEL_STATE_TTL = 5.0
+
+function _refresh_remote_model_state!(sid::String)
+    remote = remoteWorkspaceCall(sid, "models",
+                                 Dict{String,Any}("session_id" => sid); timeout = 2.0)
+    if remote === nothing
+        fallback = LAST_REMOTE_WORKSPACE_ID[]
+        if isempty(fallback)
+            fallback = lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
+                isempty(REMOTE_WORKSPACE_BRIDGES) ? "" : String(first(keys(REMOTE_WORKSPACE_BRIDGES)))
+            end
+        end
+        if !isempty(fallback) && fallback != sid
+            remote = remoteWorkspaceCall(fallback, "models",
+                                         Dict{String,Any}("session_id" => fallback); timeout = 2.0)
+        end
     end
-    cfg = sess === nothing ? AGENT_CONFIG[] : sessionModelConfig(sess)
+    remote isa AbstractDict && lock(REMOTE_MODEL_STATE_LOCK) do
+        REMOTE_MODEL_STATE_CACHE[sid] = remote
+        REMOTE_MODEL_STATE_AT[sid] = time()
+    end
+    return nothing
+end
+
+function agentModelState(sessionId::AbstractString = "")
+    sid = String(sessionId)
+    cached, age = lock(REMOTE_MODEL_STATE_LOCK) do
+        (get(REMOTE_MODEL_STATE_CACHE, sid, nothing),
+         time() - get(REMOTE_MODEL_STATE_AT, sid, 0.0))
+    end
+    remote = if cached !== nothing && age < REMOTE_MODEL_STATE_TTL
+        cached
+    else
+        # Never wait on the UI thread: answer with the cached (possibly stale)
+        # value and refresh on a worker. The picker watcher re-renders shortly.
+        Threads.@spawn _refresh_remote_model_state!(sid)
+        cached
+    end
+    if remote isa AbstractDict && haskey(remote, "available")
+        strvec(key) = let v = get(remote, key, String[])
+            v isa AbstractVector ? String[String(x) for x in v] : String[]
+        end
+        return (current = String(get(remote, "current", "")),
+                monitor = String(get(remote, "monitor", "")),
+                decision = String(get(remote, "decision", "")),
+                available = strvec("available"),
+                local_models = strvec("available"),
+                peer_models = String[],
+                decision_models = strvec("decision_models"),
+                speech_models = strvec("speech_models"),
+                providers = get(remote, "providers", nothing))
+    end
+    sess, ctxId = _modelTarget(sid)
+    ctx = mainContext(ctxId)
+    cfg = if ctx !== nothing && (ctxId == "root" || sess === nothing)
+        ctx.agent_config
+    elseif sess === nothing
+        AGENT_CONFIG[]
+    else
+        sessionModelConfig(sess)
+    end
     # Non-blocking: bindings run on the UI's main thread (see availableAgentModels).
     groups = agentModelGroups()
     return (current = canonicalAgentModelName(cfg.actorModel),
@@ -299,17 +500,40 @@ a different (cheaper or faster) model than the one driving the terminal.
 """
 function selectMonitorModel(name::AbstractString, sessionId::AbstractString = "")
     model = canonicalAgentModelName(name)
-    sess = try
-        FlootyPTYLayer.sessionForTerminalId(String(sessionId))
-    catch
-        nothing
+    sid = String(sessionId)
+    remote_sid = sid
+    if remoteWorkspaceCall(remote_sid, "setMonitorModel",
+                           Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0) === nothing
+        fallback = LAST_REMOTE_WORKSPACE_ID[]
+        if isempty(fallback)
+            fallback = lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
+                isempty(REMOTE_WORKSPACE_BRIDGES) ? "" : String(first(keys(REMOTE_WORKSPACE_BRIDGES)))
+            end
+        end
+        if !isempty(fallback)
+            remote_sid = fallback
+            remoteWorkspaceCall(remote_sid, "setMonitorModel",
+                                Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0)
+        end
     end
+    sess, ctxId = _modelTarget(sid)
     if sess === nothing
         configureAgent!(monitorModel = model)
+        if isempty(sid)
+            root = try
+                rootChatSession()
+            catch
+                nothing
+            end
+            root === nothing || setSessionMonitorModel!(root, model)
+        end
     else
         setSessionMonitorModel!(sess, model)
+        ctx = mainContext(ctxId)
+        ctx === nothing || (ctx.agent_config = sessionModelConfig(sess))
     end
-    return agentModelState(String(sessionId))
+    state = agentModelState(sid)
+    return merge(state, (monitor = model,))
 end
 
 """
@@ -321,15 +545,13 @@ driver and monitor. An empty name disables the decision-model fallback.
 function selectDecisionModel(name::AbstractString, sessionId::AbstractString = "")
     model = strip(name)
     isempty(model) || (model = canonicalAgentModelName(model))
-    sess = try
-        FlootyPTYLayer.sessionForTerminalId(String(sessionId))
-    catch
-        nothing
-    end
+    sess, ctxId = _modelTarget(String(sessionId))
     if sess === nothing
         configureAgent!(decisionModel = model)
     else
         setSessionDecisionModel!(sess, model)
+        ctx = mainContext(ctxId)
+        ctx === nothing || (ctx.agent_config = sessionModelConfig(sess))
     end
     return agentModelState(String(sessionId))
 end
@@ -344,25 +566,54 @@ changes the process default (headless runs, and tabs that never chose one).
 """
 function selectAgentModel(name::AbstractString, sessionId::AbstractString = "")
     model = canonicalAgentModelName(name)
-    sess = try
-        FlootyPTYLayer.sessionForTerminalId(String(sessionId))
-    catch
-        nothing
+    sid = String(sessionId)
+    remote_sid = sid
+    if remoteWorkspaceCall(remote_sid, "setModel",
+                           Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0) === nothing
+        fallback = LAST_REMOTE_WORKSPACE_ID[]
+        if isempty(fallback)
+            fallback = lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
+                isempty(REMOTE_WORKSPACE_BRIDGES) ? "" : String(first(keys(REMOTE_WORKSPACE_BRIDGES)))
+            end
+        end
+        if !isempty(fallback)
+            remote_sid = fallback
+            remoteWorkspaceCall(remote_sid, "setModel",
+                                Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0)
+        end
     end
+    sess, ctxId = _modelTarget(sid)
+    original = sessionForId(String(sessionId))
     if sess === nothing
         # The monitor has its OWN picker now: choosing an agent model must not
         # silently overwrite an explicit monitor choice.
         configureAgent!(actorModel = model)
+        if isempty(sid)
+            root = try
+                rootChatSession()
+            catch
+                nothing
+            end
+            if root !== nothing
+                setSessionModel!(root, model)
+                try
+                    root.model = model
+                catch
+                end
+            end
+        end
     else
         setSessionModel!(sess, model)
-        # The tab's transcript is tagged with the model that produced it.
+        ctx = mainContext(ctxId)
+        ctx === nothing || (ctx.agent_config = sessionModelConfig(sess))
         try
-            conversationFor(sess).model = model
+            (original === nothing ? sess : original).model = model
         catch err
             @debug "selectAgentModel: conversation tag failed" exception = err
         end
     end
-    return agentModelState(String(sessionId))
+    state = agentModelState(sid)
+    return merge(state, (current = model,))
 end
 
 """

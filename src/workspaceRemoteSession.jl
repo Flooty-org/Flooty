@@ -274,6 +274,18 @@ function _remote_cwd_base(ts::TerminalSession, key::AbstractString)::String
     return home === nothing ? "" : String(home)
 end
 
+"True when `path` is an existing DIRECTORY on the remote host."
+function _remote_dir_exists(remote::AbstractString, path::AbstractString)::Bool
+    target = strip(String(remote))
+    isempty(target) && return false
+    try
+        read(`ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new $(target) -- test -d $(_sh_quote(path))`, String)
+        return true
+    catch
+        return false
+    end
+end
+
 function _apply_remote_cd!(ts::TerminalSession, candidate::AbstractString)::Bool
     is_ssh_transport(ts) || return false
     target = strip(String(candidate))
@@ -292,6 +304,11 @@ function _apply_remote_cd!(ts::TerminalSession, candidate::AbstractString)::Bool
     if get(REMOTE_LAST_CD, key, "") == target
         return false
     end
+    # Only move the root to a directory that ACTUALLY EXISTS on the remote. Tab
+    # completion / relative joins can otherwise yield a bogus path (e.g.
+    # `.../DendriticArbor/DendriticArbor`), which then made `find` error and the
+    # tree empty. One cheap `test -d` per changed cd.
+    _remote_dir_exists(String(ts.remote), target) || return false
     _setRemoteWorkspaceRoot!(ts, key, target; force = true)
     REMOTE_CWD[key] = String(target)
     REMOTE_LAST_CD[key] = String(target)

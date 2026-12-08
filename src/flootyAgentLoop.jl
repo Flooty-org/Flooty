@@ -769,6 +769,7 @@ Base.@kwdef mutable struct LoopContext
     # monologue live instead of one block at the end.
     thinkingPending::String = ""
     thinkingFlushedAt::Float64 = 0.0
+    thinkingAll::String = ""
     streamedThinking::Bool = false
     # Monitor observations arriving while a send/model is in flight. They are
     # injected as notes immediately before the NEXT model call, after the
@@ -789,6 +790,7 @@ turn (`recordAgentEvent!`).
 """
 function streamThinking!(ctx::LoopContext, chunk::AbstractString)
     ctx.thinkingPending *= String(chunk)
+    ctx.thinkingAll *= String(chunk)
     ctx.streamedThinking = true
     if (time() - ctx.thinkingFlushedAt) >= 0.15 || length(ctx.thinkingPending) >= 400
         flushThinking!(ctx)
@@ -798,15 +800,18 @@ end
 
 function flushThinking!(ctx::LoopContext)
     isempty(ctx.thinkingPending) && return 0
-    text = ctx.thinkingPending
+    n = length(ctx.thinkingPending)
     ctx.thinkingPending = ""
     ctx.thinkingFlushedAt = time()
-    shown = stripProviderMarkup(text; keep_whitespace = true)
+    # Delta events carry the CUMULATIVE reasoning so far (not just the new
+    # chunk): the page SETS the bubble text, so a late/out-of-order delta can
+    # never truncate it. The final authoritative event is idempotent.
+    shown = stripProviderMarkup(ctx.thinkingAll; keep_whitespace = true)
     if !isempty(shown)
         pushAgentEventToWindow(activeTerminalUiWebview(),
                                AgentThinkingDeltaEvent(sessionIdFor(ctx.sess), String(shown)))
     end
-    return length(text)
+    return n
 end
 
 # The loop's stream helpers, lifted to `LoopContext` methods so both the loop and

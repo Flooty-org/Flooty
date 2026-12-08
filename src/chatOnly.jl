@@ -196,23 +196,22 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
         try
             thinkingSeen = Ref(false)
             thinkPending = Ref("")
+            thinkAll = Ref("")
             thinkFlushedAt = Ref(0.0)
             function flushThinkingBuf()
-                shown = stripProviderMarkup(thinkPending[]; keep_whitespace = true)
+                shown = stripProviderMarkup(thinkAll[]; keep_whitespace = true)
                 isempty(shown) && (thinkPending[] = ""; return 0)
+                n = length(thinkPending[])
+                thinkPending[] = ""
                 wv === nothing || pushAgentEventToWindow(wv,
                     AgentThinkingDeltaEvent(sess.id, shown))
-                n = length(shown)
-                thinkPending[] = ""
                 thinkFlushedAt[] = time()
                 return n
             end
-            # Coalesce thinking chunks: one eval! per ~150ms / 400 chars to the
-            # page instead of one per model token, so the JS thread is not
-            # saturated while it is also handling key presses.
             onThinking = chunk -> begin
                 thinkingSeen[] = true
                 thinkPending[] *= chunk
+                thinkAll[] *= chunk
                 if time() - thinkFlushedAt[] >= 0.15 ||
                    ncodeunits(thinkPending[]) >= 400
                     flushThinkingBuf()

@@ -391,10 +391,17 @@ function agentModelsForRole(role::AbstractString)
     # role tags yet — offer peer models as decision/vision/speech candidates so a
     # remote decision-class model (e.g. d1-3b) is selectable.
     if role in ("decision", "speech", "vision")
+        # Filter peer models by the roles they advertise over P2P (propagated
+        # from each peer Hub's registry). Falls back to nothing if untagged.
         try
-            append!(out, peerAgentModels())
+            roles = lock(PEER_MODELS_LOCK) do
+                copy(PEER_ROLES_CACHE[])
+            end
+            for name in peerAgentModels()
+                role in get(roles, name, String[]) && push!(out, name)
+            end
         catch err
-            @debug "agentModelsForRole: peer models unavailable" exception = err
+            @debug "agentModelsForRole: peer roles unavailable" exception = err
         end
     end
     return sort!(unique!(out))

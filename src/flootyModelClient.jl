@@ -1687,21 +1687,34 @@ monitorCompleteFn(cfg::AgentModelConfig = defaultAgentModelConfig();
 # advertises as p2p:<peer>/<model>; the picker keeps them in their own group.
 
 const PEER_MODELS_CACHE = Ref{Vector{String}}(String[])
+const PEER_ROLES_CACHE = Ref{Dict{String,Vector{String}}}(Dict{String,Vector{String}}())
 const PEER_MODELS_AT = Ref(0.0)
 const PEER_MODELS_LOCK = ReentrantLock()
 const PEER_MODELS_TTL = 5.0
 
 function refreshPeerModels!()
     Threads.@spawn begin
-        models = try
-            corePeerModels()
+        all = try
+            coreModels()
         catch err
             @debug "peerAgentModels: node query failed" exception = err
-            String[]
+            Any[]
         end
-        list = sort!(unique!(["llamacpp:" * m for m in models]))
+        peers = String[]
+        roles = Dict{String,Vector{String}}()
+        for m in all
+            n = String(get(m, "name", ""))
+            isempty(n) && continue
+            startswith(n, "p2p:") && push!(peers, n)
+            rs = String[]
+            r = get(m, "roles", nothing)
+            r isa AbstractVector && (rs = String[String(x) for x in r if x isa AbstractString])
+            roles["llamacpp:" * n] = rs
+        end
+        list = sort!(unique!(["llamacpp:" * m for m in peers]))
         lock(PEER_MODELS_LOCK) do
             PEER_MODELS_CACHE[] = list
+            PEER_ROLES_CACHE[] = roles
             PEER_MODELS_AT[] = time()
         end
     end

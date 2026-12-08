@@ -1652,7 +1652,7 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                                         onContent = onContent,
                                         onThinkingDone = onThinkingDone)
             catch err
-                @debug "streamCompletion failed; falling back to one-shot" exception = err
+                @warn "[stream-fallback] model=$model baseUrl=$baseUrl $(typeof(err))"
             end
         end
         return chatCompletion(baseUrl, wire, messages;

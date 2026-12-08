@@ -418,12 +418,6 @@ function joinRemoteCoreNetwork!(remote::AbstractString)::Bool
 end
 
 """
-    coreChat(model, messages; stream, format, options, tools)
-
-Send a completion through the node. Embedded nodes are called directly; an
-external node is reached through its Ollama-compatible HTTP surface.
-"""
-"""
     _wait_for_core!(onStatus; timeoutS = 90) -> Bool
 
 Block until the node is healthy, starting it if needed. Reports progress (e.g.
@@ -444,6 +438,13 @@ function _wait_for_core!(onStatus = nothing; timeoutS::Real = 90.0)
     return healthy()
 end
 
+"""
+    coreChat(model, messages; stream, format, options, tools, onStatus)
+
+Send a completion through the node. Prefers the in-process router; otherwise uses
+the node's OpenAI-compatible HTTP surface, WAITING for the backend/precompile
+(reporting via `onStatus`) instead of failing fast with ECONNREFUSED.
+"""
 function coreChat(model::AbstractString, messages; stream::Bool=false,
                   format=nothing, options=nothing, tools=nothing, onStatus = nothing)
     # Prefer the IN-PROCESS router whenever it exists — regardless of the

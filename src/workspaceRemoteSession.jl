@@ -533,8 +533,14 @@ function registerRemoteWorkspaceSession!(sess; key::AbstractString = _workspaceK
     remote = isempty(String(remote_override)) ?
              (is_ssh_transport(sess) ? String(sess.remote) : "") : String(remote_override)
     isempty(strip(remote)) && return nothing
-    rememberRemoteComputeTarget!(remote)
-    Threads.@spawn try joinRemoteCoreNetwork!(remote) catch err; @debug "remote compute join failed" exception = err end
+    # Persist for next-launch autostart ONLY after a connection actually
+    # succeeds: a typo'd/unreachable address must not be remembered.
+    Threads.@spawn try
+        ok = joinRemoteCoreNetwork!(remote)
+        ok && rememberRemoteComputeTarget!(remote)
+    catch err
+        @debug "remote compute join failed" exception = err
+    end
     ensureRemoteWorkspaceBridge!(key, remote)
     ensureRemoteCore!(remote)
     home = remoteSessionHome(remote)

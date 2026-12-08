@@ -633,6 +633,13 @@ function startRemoteJoinRetry!()
                             @debug "remote compute retry join failed" remote = target exception = err
                             false
                         end
+                        # Keep only successful connections: a target that fails
+                        # and whose host is not reachable at all (typo/stale
+                        # address) is dropped so it stops being retried forever.
+                        if !ok && !_remoteHostReachable(target)
+                            _forgetRemoteComputeTarget!(target)
+                            @debug "dropped unreachable remote compute target" remote = target
+                        end
                         joined |= ok
                     end
                     if joined

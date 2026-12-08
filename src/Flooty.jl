@@ -387,6 +387,16 @@ function agentModelsForRole(role::AbstractString)
     catch err
         @debug "agentModelsForRole: remote llama.cpp unavailable" exception = err
     end
+    # P2P peers answer /v1/systemone through the node, but P2P does not advertise
+    # role tags yet — offer peer models as decision/vision/speech candidates so a
+    # remote decision-class model (e.g. d1-3b) is selectable.
+    if role in ("decision", "speech", "vision")
+        try
+            append!(out, peerAgentModels())
+        catch err
+            @debug "agentModelsForRole: peer models unavailable" exception = err
+        end
+    end
     return sort!(unique!(out))
 end
 

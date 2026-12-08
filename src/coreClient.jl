@@ -546,29 +546,73 @@ end
 # left the picker stuck on "no models" until the app restarted.
 const PEER_WATCH_STARTED = Ref(false)
 const PEER_WATCH_SIG = Ref("\u0000")
-const REMOTE_JOIN_RETRY_AT = Ref(0.0)
-const REMOTE_JOIN_RETRY_S = 30.0
 
-# Boot-time autostart retries a remote target only for ~24s. If the remote is
-# still booting then (or reboots later), p2p models never appear until something
-# else triggers a join — e.g. opening an SSH terminal. Retry known targets from
-# the watcher so the picker fills in on its own.
-function _retryRemoteComputeJoins!()
-    time() - REMOTE_JOIN_RETRY_AT[] < REMOTE_JOIN_RETRY_S && return nothing
-    REMOTE_JOIN_RETRY_AT[] = time()
-    # No "peers empty" guard: each remote restart mints a NEW node id, so the
-    # old peer stays in the local set while the new one is missing. Joining is
-    # idempotent (verify + set insert), so just retry every target periodically.
+const REMOTE_JOIN_BASE_S = 2.0     # first retry after a failed join
+const REMOTE_JOIN_MAX_S = 30.0     # ceiling so a dead remote isn't hammered
+const REMOTE_JOIN_TASK = Ref{Union{Task,Nothing}}(nothing)
+const REMOTE_JOIN_TASK_LOCK = ReentrantLock()
+
+function _remote_compute_targets()
     path = remoteComputeTargetsFile()
-    isfile(path) || return nothing
+    isfile(path) || return String[]
+    out = String[]
     for raw in eachline(path)
         target = strip(raw)
         (isempty(target) || startswith(target, "#")) && continue
-        Threads.@spawn begin
-            try
-                joinRemoteCoreNetwork!(target)
-            catch err
-                @debug "remote compute retry join failed" remote = target exception = err
+        push!(out, target)
+    end
+    return out
+end
+
+"""
+    startRemoteJoinRetry!()
+
+Start (once) an adaptive-backoff joiner for known remote nodes. Boot-time
+autostart only retries for ~24s; after that (or after a remote reboot, which
+mints a NEW node id) p2p models never appeared without opening an SSH terminal.
+Retries are fast at first (2s, 4s, 8s…) and capped at 30s; the delay resets as
+soon as a peer is present or a join is accepted.
+"""
+function startRemoteJoinRetry!()
+    lock(REMOTE_JOIN_TASK_LOCK) do
+        if REMOTE_JOIN_TASK[] === nothing || istaskdone(REMOTE_JOIN_TASK[])
+            REMOTE_JOIN_TASK[] = Threads.@spawn begin
+                delay = REMOTE_JOIN_BASE_S
+                sleep(delay)          # let boot-time autostart try first
+                while true
+                    targets = _remote_compute_targets()
+                    if isempty(targets)
+                        sleep(10.0)
+                        continue
+                    end
+                    peers = try
+                        get(coreStatus(), "peers", Any[])
+                    catch
+                        Any[]
+                    end
+                    if !isempty(peers)
+                        delay = REMOTE_JOIN_BASE_S
+                        sleep(10.0)
+                        continue
+                    end
+                    joined = false
+                    for target in targets
+                        ok = try
+                            joinRemoteCoreNetwork!(target)
+                        catch err
+                            @debug "remote compute retry join failed" remote = target exception = err
+                            false
+                        end
+                        joined |= ok
+                    end
+                    if joined
+                        delay = REMOTE_JOIN_BASE_S
+                        sleep(5.0)    # give the async verify/connect a moment
+                    else
+                        sleep(delay)
+                        delay = min(delay * 2.0, REMOTE_JOIN_MAX_S)
+                    end
+                end
             end
         end
     end
@@ -601,10 +645,10 @@ provider re-probing so it never starves the UI thread.
 function startPeerModelWatcher!(; interval::Real = 10.0)
     PEER_WATCH_STARTED[] && return nothing
     PEER_WATCH_STARTED[] = true
+    startRemoteJoinRetry!()
     Threads.@spawn begin
         while true
             sleep(interval)
-            _retryRemoteComputeJoins!()
             try
                 sig = _modelSetSignature()
                 if sig != PEER_WATCH_SIG[]

@@ -27,7 +27,7 @@ include("conversation.jl")          # per-session transcript (the app owns it)
 include("journal.jl")               # append-only event journal (SQLite now, Arrow later)
 include("timeline.jl")             # branch/outcome projections over the journal
 include("coreClient.jl")             # headless node client (models, P2P, sharing)
-include("flootyOllamaClient.jl")
+include("flootyModelClient.jl")
 include("promptDecision.jl")
 include("context.jl")                # model window, usage tracking, compaction
 include("flootyAgentTools.jl")

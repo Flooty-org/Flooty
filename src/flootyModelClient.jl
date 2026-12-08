@@ -25,9 +25,9 @@ env overrides (`FLOOTY_INFERENCE_URL`, `FLOOTY_ACTOR_MODEL`,
 fields stay mutable for `configureAgent!`.
 """
 Base.@kwdef mutable struct AgentModelConfig
-    baseUrl::String = "https://inference.poolside.ai/v1"
-    actorModel::String = "openrouter:recursive/flint-v1.0:free"
-    monitorModel::String = "openrouter:recursive/flint-v1.0:free"
+    baseUrl::String = ""
+    actorModel::String = ""
+    monitorModel::String = ""
     # Prompt-state decision model (separate from the driver and monitor).
     # Empty disables the decision-model fallback; it is never chosen implicitly.
     decisionModel::String = ""
@@ -53,9 +53,9 @@ Base.@kwdef mutable struct AgentModelConfig
     p2pPort::Int = 0
     p2pApiPort::Int = 0
 end
-const DEFAULT_BASE_URL = "https://inference.poolside.ai/v1"
-const DEFAULT_ACTOR_MODEL = "openrouter:recursive/flint-v1.0:free"
-const DEFAULT_MONITOR_MODEL = "openrouter:recursive/flint-v1.0:free"
+const DEFAULT_BASE_URL = ""
+const DEFAULT_ACTOR_MODEL = ""
+const DEFAULT_MONITOR_MODEL = ""
 const DEFAULT_API_KEY = ""
 const DEFAULT_REASONING_FIELD = "reasoning_content"
 const DEFAULT_MAX_OUTPUT_TOKENS = 32768
@@ -1626,6 +1626,9 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                onThinking = nothing, onContent = nothing,
                onThinkingDone = nothing, stream::Bool = true) =
     messages -> begin
+        # NO DEFAULTS: an unselected model is a deliberate no-op, never a hidden
+        # cloud model. Callers (agent/monitors) treat "" as "nothing to say".
+        isempty(strip(String(model))) && return ""
         wire = stripProviderPrefix(model) # picker prefix → raw model id for the API
         # Resolve the provider endpoint for prefixed models (poolside/, ollama:,
         # chutes:, ssh:, llamacpp:); unknown names keep the caller-supplied default.
@@ -1652,7 +1655,13 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                                         onContent = onContent,
                                         onThinkingDone = onThinkingDone)
             catch err
-                @warn "[stream-fallback] model=$model baseUrl=$baseUrl $(typeof(err))"
+                cause = try
+                    e = err isa TaskFailedException ? err.task.exception : err
+                    first(sprint(showerror, e), 240)
+                catch
+                    string(typeof(err))
+                end
+                @warn "[stream-fallback] model=$model baseUrl=$baseUrl: $cause" exception = err
             end
         end
         return chatCompletion(baseUrl, wire, messages;

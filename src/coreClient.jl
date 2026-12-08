@@ -157,12 +157,11 @@ function ensureRemoteCore!(remote::AbstractString)::Bool
         @debug "remote core tunnel failed" remote = target exception = err
         return false
     end
-    CORE_BASE_URL[] = "http://127.0.0.1:$(port)"
-    CORE_EMBEDDED[] = false
-    CORE_SERVICE[] = nothing
-    CORE_SERVER[] = nothing
-    REMOTE_CORE_PROXIES[target] = CORE_BASE_URL[]
-    FlootyStreams.set_llamacpp_base_url!(coreBaseUrl())
+    # Per-session proxy ONLY. Do NOT repoint this app's global core / embedded
+    # node / llamacpp base URL: doing so hijacked local models (sending
+    # `llamacpp:...` to the remote tunnel), reset model state, and broke
+    # streaming. The tunnel is an explicit per-remote URL in this table.
+    REMOTE_CORE_PROXIES[target] = "http://127.0.0.1:$(port)"
     return true
 end
 

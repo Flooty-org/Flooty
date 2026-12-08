@@ -1334,7 +1334,18 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                           streamTimeoutS::Real = STREAM_READ_TIMEOUT_S,
                           reasoningField::AbstractString = DEFAULT_REASONING_FIELD,
                           maxTokens::Integer = DEFAULT_MAX_OUTPUT_TOKENS, jsonMode::Bool = false,
-                          onThinking = nothing, onContent = nothing)::String
+                          onThinking = nothing, onContent = nothing,
+                          onThinkingDone = nothing)::String
+    # Reasoning often finishes seconds before the answer/action; flush the tail
+    # as soon as content starts so the UI does not update it much later.
+    thinking_done = Ref(false)
+    finish_thinking() = begin
+        if !thinking_done[] && onThinkingDone !== nothing
+            thinking_done[] = true
+            onThinkingDone()
+        end
+        return nothing
+    end
     # Core-routed models: the node owns local and P2P dispatch.
     if startswith(String(model), "llamacpp:") || startswith(String(model), "p2p:") ||
        startswith(String(model), "hub:")
@@ -1358,6 +1369,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             end
             c = msg.content
             if c !== nothing && c isa AbstractString && !isempty(c)
+                finish_thinking()
                 print(out, c)
                 onContent === nothing || onContent(String(c))
             end
@@ -1365,6 +1377,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             # the loop saw an empty reply and logged "unparseable model output".
             msg.tool_calls === nothing || (toolCalls = msg.tool_calls)
         end
+        finish_thinking()
         full = String(take!(out))
         thinking = String(take!(thinkBuf))
         if isempty(strip(thinking))
@@ -1422,6 +1435,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                 end
                 c = msg.content
                 if c !== nothing && !isempty(c)
+                    finish_thinking()
                     print(nativeContent, c)
                     onContent === nothing || onContent(String(c))
                 end
@@ -1474,6 +1488,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                                        tool_call_acc = toolAcc,
                                        onFrame = () -> (lastFrameAt[] = time()),
                                        onContent = onContent)
+            finish_thinking()
         end
         stalled[] && error("stream stalled: no data for " *
                            "$(round(streamTimeoutS; digits = 1))s " *
@@ -1575,7 +1590,8 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                temperature::Real = 0.2, timeoutS::Real = 120.0,
                maxTokens::Integer = cfg.maxOutputTokens,
                jsonMode::Bool = false,
-               onThinking = nothing, onContent = nothing, stream::Bool = true) =
+               onThinking = nothing, onContent = nothing,
+               onThinkingDone = nothing, stream::Bool = true) =
     messages -> begin
         wire = stripProviderPrefix(model) # picker prefix → raw model id for the API
         # Resolve the provider endpoint for prefixed models (poolside/, ollama:,
@@ -1600,7 +1616,8 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                                         maxTokens = maxTokens,
                                         jsonMode = jsonMode,
                                         onThinking = onThinking,
-                                        onContent = onContent)
+                                        onContent = onContent,
+                                        onThinkingDone = onThinkingDone)
             catch err
                 @debug "streamCompletion failed; falling back to one-shot" exception = err
             end

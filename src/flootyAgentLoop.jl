@@ -1769,7 +1769,8 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
     if ctx.completeFn === nothing
         # Built HERE so the thinking sink can reach this run's context.
         ctx.completeFn = actorCompleteFn(sessionCfg;
-                                         onThinking = chunk -> streamThinking!(ctx, chunk))
+                                         onThinking = chunk -> streamThinking!(ctx, chunk),
+                                         onThinkingDone = () -> flushThinking!(ctx))
     end
     # VISIBILITY: how much of the conversation this run was seeded with. Without
     # this line "the model forgot the last turn" is guesswork.

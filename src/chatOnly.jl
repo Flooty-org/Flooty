@@ -244,7 +244,8 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
             fn = CHAT_COMPLETE[]
             if fn === nothing
                 fn = makeCompleteFn(sessionCfg, sessionCfg.actorModel;
-                    onThinking = onThinking, onContent = onContent)
+                    onThinking = onThinking, onContent = onContent,
+                    onThinkingDone = () -> flushThinkingBuf())
             end
             msgs = chatTurnMessages(sess)
             isempty(strip(String(pdf_selection))) || push!(msgs, OllamaMessage(role = "system", content = "SELECTED PDF TEXT:\n" * String(pdf_selection)))

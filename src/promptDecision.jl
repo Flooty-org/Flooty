@@ -68,13 +68,22 @@ function promptStatusDecision(; tail::AbstractString, kind::Symbol,
         raw = try
             spec = resolveProviderForModel(model_name)
             model_for_call = stripProviderPrefix(model_name)
-            base = spec === nothing ?
-                   DEFAULT_BASE_URL :
-                   spec.baseUrl
-            api_key = spec === nothing ? String(DEFAULT_API_KEY) : String(spec.apiKey)
-            root = replace(rtrimSlash(String(base)), r"/v1$" => "")
-            provider = FlootyStreams.OllamaProvider(
-                baseURL = root, timeout = Int(round(Float64(timeout_s) * 1000)))
+            # Hub/llama.cpp models (local, p2p, or through the node) answer
+            # /v1/systemone via the node router; native Ollama decision models
+            # use their own /v1/systemone over the Ollama provider.
+            core_model = startswith(model_name, "p2p:") ||
+                         startswith(model_name, "hub:") ||
+                         (spec !== nothing && spec.kind === :llamacpp)
+            provider = if core_model
+                FlootyStreams.OpenAIProvider(
+                    baseURL = rtrimSlash(String(coreBaseUrl())) * "/v1",
+                    timeout = Int(round(Float64(timeout_s) * 1000)))
+            else
+                base = spec === nothing ? DEFAULT_BASE_URL : spec.baseUrl
+                root = replace(rtrimSlash(String(base)), r"/v1$" => "")
+                FlootyStreams.OllamaProvider(
+                    baseURL = root, timeout = Int(round(Float64(timeout_s) * 1000)))
+            end
             state = "kind=$(kind), at_prompt=$(at_prompt), ps2_hint=$(ps2), " *
                     "elapsed_s=$(round(Float64(elapsed_s); digits = 1)), " *
                     "silence_s=$(round(Float64(silence_s); digits = 1)), " *

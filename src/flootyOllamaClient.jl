@@ -137,6 +137,10 @@ end
 const SSH_HUB_MODEL_INFO_CACHE = Dict{String,Vector{SSHHubModel}}()
 const SSH_HUB_MODEL_INFO_AT = Dict{String,Float64}()
 const SSH_HUB_MODELS_LOCK = ReentrantLock()
+# At most ONE model-list refresh per remote in flight. Without this, every stale
+# picker/watcher read spawned another `ssh flootyhub list` Julia process — dozens
+# piled up and OOM'd the remote.
+const SSH_HUB_REFRESHING = Set{String}()
 
 # Dedicated SSH port-forwards (`ssh -L 127.0.0.1:<local>:localhost:<remote>`)
 # for SSH-registered providers. The remote end can sit behind a default-deny
@@ -399,19 +403,48 @@ function sshFlootyHubModelEntries(remote::AbstractString; refresh::Bool = false)
         return cached
     end
 
+    # ONE refresh per remote at a time. Every stale picker/watcher read used to
+    # spawn its own SSH + fresh `flootyhub list` Julia process; they piled up and
+    # OOM'd the remote. Concurrent callers now share the in-flight result.
+    already = lock(SSH_HUB_MODELS_LOCK) do
+        if r in SSH_HUB_REFRESHING
+            true
+        else
+            push!(SSH_HUB_REFRESHING, r)
+            false
+        end
+    end
+    already && return cached
+
     entries = SSHHubModel[]
     try
-        cmd = `ssh -o ConnectTimeout=5 -o BatchMode=yes $r "export PATH=\$HOME/.julia/bin:\$PATH; flootyhub list --json"`
-        raw = read(cmd, String)
-        entries = _parseSshFlootyHubModelList(raw)
-    catch err
-        @debug "remote FlootyHub JSON listing failed, trying plain text" remote = r exception = err
-        try
-            cmd = `ssh -o ConnectTimeout=5 -o BatchMode=yes $r "export PATH=\$HOME/.julia/bin:\$PATH; flootyhub list"`
-            raw = read(cmd, String)
-            entries = _parseSshFlootyHubModelList(raw)
-        catch err2
-            @debug "remote FlootyHub plain listing failed" remote = r exception = err2
+        # Prefer the ALREADY-RUNNING remote daemon over its HTTP tunnel — no new
+        # Julia process, no `flootyhub list`. The tunnel is set up once per host.
+        # Only use a tunnel that session setup already created — do NOT call
+        # ensureRemoteCore! here: it would repoint this app's core globally.
+        base = get(REMOTE_CORE_PROXIES, r, "")
+        if !isempty(base)
+            try
+                resp = HTTP.get(base * "/control/models"; readtimeout = 8, retry = false)
+                entries = _parseSshFlootyHubModelList(String(resp.body))
+            catch err
+                @debug "remote core model list failed" remote = r exception = err
+            end
+        end
+        if isempty(entries)
+            # Last resort only: bound the remote process with `timeout` so a
+            # stuck listing cannot linger and pile up.
+            try
+                cmd = `ssh -o ConnectTimeout=5 -o BatchMode=yes $r "export PATH=\$HOME/.julia/bin:\$PATH; timeout 20 flootyhub list --json"`
+                raw = read(cmd, String)
+                entries = _parseSshFlootyHubModelList(raw)
+            catch err
+                @debug "remote FlootyHub JSON listing failed" remote = r exception = err
+            end
+        end
+    finally
+        lock(SSH_HUB_MODELS_LOCK) do
+            delete!(SSH_HUB_REFRESHING, r)
         end
     end
 

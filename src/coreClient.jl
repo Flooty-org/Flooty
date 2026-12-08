@@ -546,6 +546,37 @@ end
 # left the picker stuck on "no models" until the app restarted.
 const PEER_WATCH_STARTED = Ref(false)
 const PEER_WATCH_SIG = Ref("\u0000")
+const REMOTE_JOIN_RETRY_AT = Ref(0.0)
+const REMOTE_JOIN_RETRY_S = 30.0
+
+# Boot-time autostart retries a remote target only for ~24s. If the remote is
+# still booting then (or reboots later), p2p models never appear until something
+# else triggers a join — e.g. opening an SSH terminal. Retry known targets from
+# the watcher so the picker fills in on its own.
+function _retryRemoteComputeJoins!()
+    time() - REMOTE_JOIN_RETRY_AT[] < REMOTE_JOIN_RETRY_S && return nothing
+    REMOTE_JOIN_RETRY_AT[] = time()
+    peers = try
+        get(coreStatus(), "peers", Any[])
+    catch
+        Any[]
+    end
+    isempty(peers) || return nothing
+    path = remoteComputeTargetsFile()
+    isfile(path) || return nothing
+    for raw in eachline(path)
+        target = strip(raw)
+        (isempty(target) || startswith(target, "#")) && continue
+        Threads.@spawn begin
+            try
+                joinRemoteCoreNetwork!(target)
+            catch err
+                @debug "remote compute retry join failed" remote = target exception = err
+            end
+        end
+    end
+    return nothing
+end
 
 function _modelSetSignature()::String
     models = try
@@ -576,6 +607,7 @@ function startPeerModelWatcher!(; interval::Real = 10.0)
     Threads.@spawn begin
         while true
             sleep(interval)
+            _retryRemoteComputeJoins!()
             try
                 sig = _modelSetSignature()
                 if sig != PEER_WATCH_SIG[]

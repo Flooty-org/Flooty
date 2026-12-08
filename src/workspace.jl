@@ -1555,3 +1555,39 @@ function workspaceReadUI(session_id::AbstractString, folder_id::AbstractString, 
         (success = true, path = String(path), name = basename(String(path)), content = out) :
         (success = false, error = out)
 end
+
+"""
+    workspaceSearchFilesUI(session_id, query, limit=100)
+
+Search FILE paths (not just folders) across every readable workspace folder.
+Returns `(success=true, files=[{folder_id, folder, path, name}, …])` with
+relative paths, ready to open via `workspaceReadFile`/`openWorkspaceFile`.
+Runs on whatever host the workspace lives on, so it also works over SSH.
+"""
+function workspaceSearchFilesUI(session_id::AbstractString, query::AbstractString,
+                                limit::Integer = 100)
+    key = _workspaceKey(String(session_id))
+    q = lowercase(strip(String(query)))
+    isempty(q) && return (success = true, files = Vector{Any}())
+    out = Vector{Any}()
+    for info in listWorkspaceFolderInfosPublic(key)
+        info.can_read || continue
+        ok, files = try
+            listWorkspaceFiles(key, info.id; recursive = true, limit = 5000, maxDepth = 12)
+        catch err
+            @debug "workspace file search walk failed" exception = err
+            (false, String[])
+        end
+        ok || continue
+        for rel in files
+            occursin(q, lowercase(rel)) || continue
+            push!(out, Dict{String,Any}(
+                "folder_id" => string(info.id),
+                "folder" => String(info.name),
+                "path" => String(rel),
+                "name" => basename(String(rel))))
+            length(out) >= limit && return (success = true, files = out)
+        end
+    end
+    return (success = true, files = out)
+end

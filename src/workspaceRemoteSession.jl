@@ -795,6 +795,8 @@ function serve_workspace_bridge(input = stdin, output = stdout)
             workspaceUIState(tid)
         elseif op == "workspaceFiles"
             workspaceFilesUIView(tid, String(get(payload, "folder_id", "")))
+        elseif op == "workspaceSearchFiles"
+            workspaceSearchFilesUI(tid, String(get(payload, "query", "")))
         elseif op == "workspaceReadFile"
             workspaceReadUIRemote(tid, String(get(payload, "folder_id", "")),
                                   String(get(payload, "path", "")))

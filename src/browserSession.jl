@@ -311,10 +311,14 @@ function pdfTurnFor!(sess::PDFSession, wv, text::AbstractString,
         try
             fn = BROWSER_COMPLETE[]
             if fn === nothing
+                thinkAll = Ref("")
                 fn = makeCompleteFn(sessionCfg, sessionCfg.actorModel;
-                    onThinking = chunk -> (wv === nothing ? nothing :
-                        pushAgentEventToWindow(wv,
-                            AgentThinkingEvent(sess.id, String(chunk)))))
+                    onThinking = chunk -> begin
+                        thinkAll[] *= String(chunk)
+                        return wv === nothing ? nothing :
+                            pushAgentEventToWindow(wv,
+                                AgentThinkingDeltaEvent(sess.id, thinkAll[]))
+                    end)
             end
             recent = pdfRecentContext(sess)
             msgs = OllamaMessage[OllamaMessage(role = "system",
@@ -471,10 +475,14 @@ function browserTurnFor!(sess::PanelSession, wv, text::AbstractString,
         try
             fn = BROWSER_COMPLETE[]
             if fn === nothing
+                thinkAll = Ref("")
                 fn = makeCompleteFn(sessionCfg, sessionCfg.actorModel;
-                    onThinking = chunk -> (wv === nothing ? nothing :
-                        pushAgentEventToWindow(wv,
-                            AgentThinkingEvent(sess.id, String(chunk)))))
+                    onThinking = chunk -> begin
+                        thinkAll[] *= String(chunk)
+                        return wv === nothing ? nothing :
+                            pushAgentEventToWindow(wv,
+                                AgentThinkingDeltaEvent(sess.id, thinkAll[]))
+                    end)
             end
             prompt = sess isa PDFSession ? PDF_SYSTEM_PROMPT : BROWSER_SYSTEM_PROMPT
             msgs = OllamaMessage[OllamaMessage(role = "system",

@@ -433,7 +433,10 @@ function coreChat(model::AbstractString, messages; stream::Bool=false,
     end
     root = coreBaseUrl()
     isempty(strip(root)) && error("FlootyCore is not serving at a known URL")
-    provider = FlootyStreams.OllamaProvider(baseURL=root, timeout=120)
+    # The node (and the Hub behind it) is OpenAI-compatible. Use the OpenAI
+    # provider so /v1/chat/completions is used for Hub-backed models instead of
+    # the Ollama /api/chat surface.
+    provider = FlootyStreams.OpenAIProvider(baseURL = root * "/v1", timeout = 120)
     return FlootyStreams.chat(provider, messages, String(model), stream,
                               format, options, tools)
 end

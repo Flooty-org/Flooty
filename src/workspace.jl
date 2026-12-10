@@ -684,9 +684,6 @@ const _FOLDER_STATS_LOCK = ReentrantLock()
 const _FOLDER_STATS_CACHE = Dict{String,NamedTuple}()
 const _FOLDER_STATS_DIRTY = Set{String}()
 const _FOLDER_STATS_INFLIGHT = Set{String}()
-const _WATCHERS = Dict{String,Task}()
-const _WATCHERS_LOCK = ReentrantLock()
-
 struct _FolderWatchState
     root::String
     key::String

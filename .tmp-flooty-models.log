@@ -1,0 +1,30 @@
+computer-use: bind entered id=388a5b10-0519-424c-8a79-2d9b5d9c151e payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=388a5b10-0519-424c-8a79-2d9b5d9c151e ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=f3f32f5a-122f-454b-92d8-70ba00d1ccac payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=f3f32f5a-122f-454b-92d8-70ba00d1ccac ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: flootyWebUi: terminal bindings registered
+┌ Info: computer-use: listening
+│   host = "127.0.0.1"
+└   port = 58544
+┌ Info: flootyWebUi: terminal UI running
+│   url = "http://127.0.0.1:58542/index.html"
+│   width = 1280
+└   height = 860
+┌ Info: flootyWebUi: data channel
+└   port = 58543
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"c62c313f-fe47-4e26-97b9-3babc5b943fb","name":"chat-6075e5b6-7baf-4c05-bb21-dfeed9566a96","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"c62c313f-fe47-4e26-97b9-3babc5b943fb","name":"chat-6075e5b6-7baf-4c05-bb21-dfeed9566a96","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Info: computer-use: received
+│   id = "388a5b10-0519-424c-8a79-2d9b5d9c151e"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "388a5b10-0519-424c-8a79-2d9b5d9c151e"
+┌ Info: computer-use: received
+│   id = "f3f32f5a-122f-454b-92d8-70ba00d1ccac"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "f3f32f5a-122f-454b-92d8-70ba00d1ccac"
+[ Info: Server on 127.0.0.1:0 closing

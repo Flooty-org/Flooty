@@ -119,6 +119,8 @@ Base.@kwdef mutable struct MonitorState
     stop::Bool
     task::Union{Task,Nothing}
     lastTailLen::Int
+    lastTailEnd::Int
+    cachedTail::String
     lastIntentPopupAt::Float64
     lastInsightAt::Float64
     busySince::Float64        # 0 = at a prompt; else when the run started
@@ -202,6 +204,7 @@ function startMonitor!(sess::ReplSession;
     state = MonitorState(sess = sess, completeFn = completeFn, cfg = cfg,
                          onEvent = onEvent, stop = false, task = nothing,
                          lastTailLen = _tailLen(sess),
+                         lastTailEnd = -1, cachedTail = "",
                          lastIntentPopupAt = 0.0, lastInsightAt = 0.0,
                          busySince = 0.0, busyNotified = false,
                          lastPendingText = "", announced = false,
@@ -387,6 +390,7 @@ end
 function sampleOnce!(state::MonitorState)
     sess = state.sess
     state.ticks += 1
+    try detectRemoteTerminal!(sess) catch err; @debug "remote terminal detection failed" exception = err end
     nowT = time()
     # The Monitor tab must never look dead: announce attachment once the tab
     # has bound (the first tick is after pollS).
@@ -401,11 +405,12 @@ function sampleOnce!(state::MonitorState)
     # needs `type` keys (space/b/q), never `send` (which waits for a hidden
     # shell prompt). Detect it before the user-owned full-screen early return so
     # the Monitor tab and the driver both see the pager signal.
-    pagerTail = try
-        tailRecentText(sess)
-    catch
-        ""
+    tailEnd = try FlootyPTYLayer.tailEnd(sess.tail) catch; -1 end
+    if tailEnd != state.lastTailEnd || isempty(state.cachedTail)
+        state.cachedTail = try tailRecentText(sess) catch; "" end
+        state.lastTailEnd = tailEnd
     end
+    pagerTail = state.cachedTail
     pager = try pagerActive(sess, pagerTail) catch; false end
     if pager
         if !state.pagerNotified
@@ -595,7 +600,7 @@ function sampleOnce!(state::MonitorState)
             state.decisionLastAt = nowT
             tail = tailNow
             kind = try sessionKind(sess) catch; :unknown end
-            @async begin
+            Threads.@spawn begin
                 dec = try
                     promptStatusDecision(tail = tail, kind = kind,
                         pending = pendingText, at_prompt = atPrompt, ps2 = ps2,

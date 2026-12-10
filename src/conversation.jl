@@ -348,7 +348,7 @@ function conversationTranscript(conv::Conversation)::Vector{String}
 end
 
 # ---- persistence: the family's store, not a private file format -------------
-# Transcripts persist through FlootyPersistence's backend (JSON3 + StructTypes;
+# Transcripts persist through FlootyPersistence's backend (JSON + StructUtils;
 # the app's own wire/action JSON now goes through JSON.jl)
 # under `~/.flooty/conversations` — the same backend, DTO split and root the
 # family uses for sessions. A SIBLING directory rather than the shared
@@ -364,30 +364,27 @@ end
     ConversationData <: AbstractPersistable
 
 Serializable snapshot of one transcript — the DTO split `FlootySessions` uses for
-`Session`/`SessionData`. `MessageItem` carries its own `StructTypes` definition
+`Session`/`SessionData`. `MessageItem` carries its own `StructUtils`/JSON definition
 and discriminates the wrapped message by its `_type` field, so the round-trip is
 the family's, not an ad-hoc encoder's.
 """
-mutable struct ConversationData <: AbstractPersistable
-    id::String
-    model::String
-    agent::String
-    updated_at::DateTime
-    messages::Vector{MessageItem}
-    # `StructTypes.Mutable` needs a no-arg constructor (it fills fields in place).
+StructUtils.@defaults mutable struct ConversationData <: AbstractPersistable
+    id::String = ""
+    model::String = ""
+    agent::String = ""
+    updated_at::DateTime = now()
+    messages::Vector{MessageItem} = MessageItem[]
+    # Mutable DTOs need a no-arg constructor for field-by-field filling.
     # Defining ANY inner constructor suppresses the compiler's full positional
     # one, so it is spelled out here: `ConversationData(conv)` builds every
     # snapshot through it, and without it every write-through threw
     # `MethodError: no method matching ConversationData(::String, …)` — which
     # killed the agent run on its FIRST recorded message, i.e. the pane was
     # handed straight back to the user after they submitted a prompt.
-    ConversationData() = new("", "", "", now(), MessageItem[])
     ConversationData(id::String, model::String, agent::String, updated_at::DateTime,
                      messages::Vector{MessageItem}) =
         new(id, model, agent, updated_at, messages)
 end
-
-StructTypes.StructType(::Type{ConversationData}) = StructTypes.Mutable()
 
 ConversationData(conv::Conversation) =
     ConversationData(conv.id, conv.model, conv.agent, now(),

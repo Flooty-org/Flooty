@@ -1,0 +1,26 @@
+function demo(x)
+    y = x + 1
+    return y
+end
+
+// A prime number is a natural number greater than 1 that has no positive divisors other than 1 and itself.
+
+function isPrime(n)
+    if n <= 1
+        return false
+    end
+    for i = 2, n - 1
+        if n % i == 0
+            return false
+        end
+    end
+    return true
+end
+
+test("isPrime", function()
+    assert.isTrue(isPrime(2))
+    assert.isTrue(isPrime(3))
+    assert.isTrue(isPrime(5))
+    assert.isFalse(isPrime(4))
+    assert.isFalse(isPrime(1))
+end)

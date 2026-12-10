@@ -16,6 +16,11 @@ using HTTP
 using BufferedStreams: BufferedInputStream
 using Sockets
 import FlootyStreams
+
+# Optional hook for live token throughput (tokens/sec, generated tokens). The
+# UI sets it to update the taskbar; the stream client stays UI-agnostic.
+const THROUGHPUT_HOOK = Ref{Union{Nothing,Function}}(nothing)
+setThroughputHook!(f::Union{Nothing,Function}) = (THROUGHPUT_HOOK[] = f; nothing)
 |
 """
 Config for remote agent models. Construct via `defaultAgentModelConfig()` so
@@ -1372,6 +1377,37 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     # Reasoning often finishes seconds before the answer/action; flush the tail
     # as soon as content starts so the UI does not update it much later.
     thinking_done = Ref(false)
+    # Live throughput: chars/4 is a decent token estimate for streamed text.
+    t0 = time()
+    gen_chars = Ref(0)
+    last_report = Ref(t0)
+    first_at = Ref{Union{Nothing,Float64}}(nothing)
+    prompt_chars = sum(length(something(m.content, "")) for m in messages; init = 0)
+    prompt_tok = prompt_chars / 4.0
+    function reportThroughput(chunk::AbstractString)
+        isempty(chunk) && return nothing
+        gen_chars[] += length(chunk)
+        now = time()
+        first_at[] === nothing && (first_at[] = now)
+        if now - last_report[] >= 0.5
+            hook = THROUGHPUT_HOOK[]
+            if hook !== nothing
+                gen_tok = gen_chars[] / 4.0
+                prefill = prompt_tok / max(0.001, first_at[] - t0)
+                decode = gen_tok / max(0.001, now - first_at[])
+                try hook((prefill = prefill, decode = decode, tokens = gen_tok))
+                catch err; @debug "throughput hook failed" exception = err end
+            end
+            last_report[] = now
+        end
+        return nothing
+    end
+    wrapped_on_content = onContent === nothing ?
+        (chunk -> reportThroughput(chunk)) :
+        (chunk -> begin reportThroughput(chunk); onContent(chunk); end)
+    wrapped_on_thinking = onThinking === nothing ?
+        (chunk -> reportThroughput(chunk)) :
+        (chunk -> begin reportThroughput(chunk); onThinking(chunk); end)
     finish_thinking() = begin
         if !thinking_done[] && onThinkingDone !== nothing
             thinking_done[] = true
@@ -1399,13 +1435,13 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             t = msg.thinking
             if t !== nothing && !isempty(t)
                 print(thinkBuf, t)
-                onThinking === nothing || onThinking(String(t))
+                wrapped_on_thinking(String(t))
             end
             c = msg.content
             if c !== nothing && c isa AbstractString && !isempty(c)
                 finish_thinking()
                 print(out, c)
-                onContent === nothing || onContent(String(c))
+                wrapped_on_content(String(c))
             end
             # Structured tool calls (P2P/Ollama/llamacpp) — previously ignored, so
             # the loop saw an empty reply and logged "unparseable model output".
@@ -1465,13 +1501,13 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                 t = msg.thinking
                 if t !== nothing && !isempty(t)
                     print(nativeThink, t)
-                    onThinking === nothing || onThinking(String(t))
+                    wrapped_on_thinking(String(t))
                 end
                 c = msg.content
                 if c !== nothing && !isempty(c)
                     finish_thinking()
                     print(nativeContent, c)
-                    onContent === nothing || onContent(String(c))
+                    wrapped_on_content(String(c))
                 end
                 resp.done && break
             end
@@ -1516,12 +1552,12 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             # floods the log and is slow. A buffered view fixes both without
             # changing the streaming contract.
             buffered = BufferedInputStream(io)
-            saw_sse = consumeSSEFrames(buffered, onThinking;
+            saw_sse = consumeSSEFrames(buffered, wrapped_on_thinking;
                                        reasoningField = reasoningField,
                                        content = content, reasoning = reasoning,
                                        tool_call_acc = toolAcc,
                                        onFrame = () -> (lastFrameAt[] = time()),
-                                       onContent = onContent)
+                                       onContent = wrapped_on_content)
             finish_thinking()
         end
         stalled[] && error("stream stalled: no data for " *
@@ -1543,6 +1579,14 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                               apiKey = apiKey, timeoutS = timeoutS,
                               reasoningField = reasoningField,
                               maxTokens = maxTokens, jsonMode = jsonMode)
+    end
+    hook = THROUGHPUT_HOOK[]
+    if hook !== nothing && first_at[] !== nothing
+        gen_tok = gen_chars[] / 4.0
+        now = time()
+        try hook((prefill = prompt_tok / max(0.001, first_at[] - t0),
+                  decode = gen_tok / max(0.001, now - first_at[]),
+                  tokens = gen_tok)) catch err; @debug "throughput final hook failed" exception = err end
     end
     full = _appendToolCallAction(full, _sseCallsFromAcc(toolAcc))
     return withReasoning(full, think)

@@ -82,6 +82,7 @@ and nothing else (no markdown fence):
 {"action":"workspaceSearch","query":"<substring>","folder_id":"<uuid-optional>"}   search files (read permission)
 {"action":"mcp","tool":"mcp_<server>__<tool>","arguments":{...}}   call an MCP tool (Blender, etc.)
 {"action":"openFile","folder_id":"<uuid-optional>","path":"<relative-or-absolute>"}   open a file in the editor so the user can SEE it (use whenever the user mentions a file that is not already open — do this before/instead of only reading it)
+{"action":"switchEditorTab","path":"<path from EDITOR TABS>"}   activate an already-open editor tab (you see the open tabs in EDITOR TABS)
 {"action":"feedback","title":"<t>","body":"<b>","kind":"info|warn|interrupt"}
 {"action":"done","summary":"<what was accomplished>"}
 WORKSPACE ROOT: the root follows the terminal cwd until your FIRST prompt. On that first prompt the current directory is pinned as the root. After pinning, do not move the root; if you need another directory, request it and it will appear in the workspace attention pane for human approval.
@@ -693,6 +694,9 @@ struct OpenFileAction <: AbstractAction
     folder_id::String
     path::String
 end
+struct SwitchEditorTabAction <: AbstractAction
+    path::String
+end
 struct UnknownAction     <: AbstractAction; kind::String; end
 
 function _mcp_arguments(obj)
@@ -745,6 +749,8 @@ function parseAction(obj)::AbstractAction
         _mcp_arguments(obj))
     (kind == "openFile" || kind == "open") && return OpenFileAction(
         getstr(obj, "folder_id"), getstr(obj, "path"))
+    (kind == "switchEditorTab" || kind == "editorTab") && return SwitchEditorTabAction(
+        getstr(obj, "path"))
     return UnknownAction(kind)
 end
 
@@ -1552,23 +1558,28 @@ end
 
 function performAction!(ctx::LoopContext, action::WorkspaceSearchAction,
                         ::TerminalSnapshot)::Symbol
-    key = _workspaceKey(ctx.sess)
-    loopTool(ctx, "workspaceSearch", action.query)
-    ok, matches = searchWorkspaceFiles(key, action.query, action.folder_id)
-    if !ok
-        workspaceToolPermissionRequest!(key, action.folder_id, "read",
-                                        string("agent needs read access to search for ", action.query))
+    # The content search walks the whole tree + reads files: run it off the UI
+    # thread so a big repo can never freeze the window.
+    _offthread() do
+        key = _workspaceKey(ctx.sess)
+        loopTool(ctx, "workspaceSearch", action.query)
+        ok, matches = searchWorkspaceFiles(key, action.query, action.folder_id)
+        if !ok
+            workspaceToolPermissionRequest!(key, action.folder_id, "read",
+                                            string("agent needs read access to search for ", action.query))
+        end
+        loopToolResult(ctx, ok, string(length(matches), " match(es)"))
+        text = if !ok
+            "error walking workspace folders"
+        elseif isempty(matches)
+            "no matches"
+        else
+            join([string("- folder_id=", m["folder_id"], " file=", m["file"]) for m in matches], "\n")
+        end
+        push!(ctx.messages, OllamaMessage(role = "user", content = "ACTION RESULT: " *
+            (ok ? "ok" : "ERROR") * "\n" * text))
+        return :continue
     end
-    loopToolResult(ctx, ok, string(length(matches), " match(es)"))
-    text = if !ok
-        "error walking workspace folders"
-    elseif isempty(matches)
-        "no matches"
-    else
-        join([string("- folder_id=", m["folder_id"], " file=", m["file"]) for m in matches], "\n")
-    end
-    push!(ctx.messages, OllamaMessage(role = "user", content = "ACTION RESULT: " *
-        (ok ? "ok" : "ERROR") * "\n" * text))
     return :continue
 end
 
@@ -1628,19 +1639,40 @@ function performAction!(ctx::LoopContext, action::OpenFileAction,
     return :continue
 end
 
+function performAction!(ctx::LoopContext, action::SwitchEditorTabAction,
+                        ::TerminalSnapshot)::Symbol
+    loopTool(ctx, "switchEditorTab", action.path)
+    switched = try
+        switchEditorTabInWindow(action.path)
+    catch err
+        @debug "switchEditorTab failed" exception = err
+        false
+    end
+    detail = switched ? "activated editor tab " * action.path :
+             "could not switch editor tab (no editor window or tab not open)"
+    loopToolResult(ctx, switched, detail)
+    push!(ctx.messages, OllamaMessage(role = "user",
+        content = "ACTION RESULT: " * (switched ? "ok" : "ERROR") * "\n" * detail))
+    return :continue
+end
+
 function performAction!(ctx::LoopContext, action::MCPAction,
                         ::TerminalSnapshot)::Symbol
-    loopTool(ctx, "mcp", action.tool)
-    try
-        result = FlootyMCP.call_mcp_tool!(action.tool, action.arguments)
-        loopToolResult(ctx, true, first(result, 300))
-        push!(ctx.messages, OllamaMessage(role = "user",
-            content = "ACTION RESULT: ok\n" * first(result, 2000)))
-    catch err
-        detail = "MCP call failed: " * sprint(showerror, err)
-        loopToolResult(ctx, false, first(detail, 300))
-        push!(ctx.messages, OllamaMessage(role = "user",
-            content = "ACTION RESULT: ERROR — " * detail))
+    # MCP calls can block on a tool subprocess; keep them off the UI thread.
+    _offthread() do
+        loopTool(ctx, "mcp", action.tool)
+        try
+            result = FlootyMCP.call_mcp_tool!(action.tool, action.arguments)
+            loopToolResult(ctx, true, first(result, 300))
+            push!(ctx.messages, OllamaMessage(role = "user",
+                content = "ACTION RESULT: ok\n" * first(result, 2000)))
+        catch err
+            detail = "MCP call failed: " * sprint(showerror, err)
+            loopToolResult(ctx, false, first(detail, 300))
+            push!(ctx.messages, OllamaMessage(role = "user",
+                content = "ACTION RESULT: ERROR — " * detail))
+        end
+        return :continue
     end
     return :continue
 end
@@ -2069,7 +2101,13 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
             end
             snap = ctx.snapshot
             snapshotText = string(snap)
-            push!(ctx.messages, OllamaMessage(role = "user", content = "TERMINAL SNAPSHOT\n" * snapshotText))
+            contextText = try
+                agentWorkspaceEditorContext(ctx.sess)
+            catch err
+                @debug "workspace/editor context failed" exception = err
+                ""
+            end
+            push!(ctx.messages, OllamaMessage(role = "user", content = "TERMINAL SNAPSHOT\n" * snapshotText * contextText))
             snapIdx = length(ctx.messages)
             # MONITOR -> DRIVER: inject pending notes AFTER the snapshot and
             # immediately before the completion, so they are the last context

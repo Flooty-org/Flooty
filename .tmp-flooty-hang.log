@@ -1,0 +1,138 @@
+computer-use: bind entered id=3fdc0014-f0ba-46e2-8c37-ed7e5477c2c5 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=3fdc0014-f0ba-46e2-8c37-ed7e5477c2c5 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=22f9cde2-4af8-47e5-810e-f4312e94d3ed payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=22f9cde2-4af8-47e5-810e-f4312e94d3ed ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=edc92e6c-5cc8-4880-8de4-49d2399cd60d payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=edc92e6c-5cc8-4880-8de4-49d2399cd60d ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+computer-use: bind entered id=06f5a3f4-e9de-4684-aa88-70e35d2aef2a payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=06f5a3f4-e9de-4684-aa88-70e35d2aef2a ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: flootyWebUi: terminal bindings registered
+┌ Info: computer-use: listening
+│   host = "127.0.0.1"
+└   port = 58709
+┌ Info: flootyWebUi: terminal UI running
+│   url = "http://127.0.0.1:58706/index.html"
+│   width = 1280
+└   height = 860
+┌ Info: flootyWebUi: data channel
+└   port = 58707
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"fdcbadbd-0ad9-49df-91a0-9e05afb9a9b5","name":"chat-50064500-e9f4-48aa-a37c-33c3b10724fb","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"fdcbadbd-0ad9-49df-91a0-9e05afb9a9b5","name":"chat-50064500-e9f4-48aa-a37c-33c3b10724fb","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Info: computer-use: received
+│   id = "3fdc0014-f0ba-46e2-8c37-ed7e5477c2c5"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "3fdc0014-f0ba-46e2-8c37-ed7e5477c2c5"
+┌ Info: computer-use: received
+│   id = "22f9cde2-4af8-47e5-810e-f4312e94d3ed"
+└   op = "evaluate"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: flootyWebUi: terminal created (session-backed)
+│   id = "069165a8-6040-4364-a9fa-1f8e087b0bf0"
+└   pid = 26365
+┌ Info: computer-use: result arrived
+└   id = "22f9cde2-4af8-47e5-810e-f4312e94d3ed"
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"fdcbadbd-0ad9-49df-91a0-9e05afb9a9b5","name":"chat-50064500-e9f4-48aa-a37c-33c3b10724fb","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"fdcbadbd-0ad9-49df-91a0-9e05afb9a9b5","name":"chat-50064500-e9f4-48aa-a37c-33c3b10724fb","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":false,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":1,"readable":1,"writable":1,"executable":1,"locked":0,"attention_count":0}}
+┌ Info: computer-use: received
+│   id = "edc92e6c-5cc8-4880-8de4-49d2399cd60d"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "edc92e6c-5cc8-4880-8de4-49d2399cd60d"
+[ Info: [ui-drop] mutate workspaceAddRemoteDevice = {"success":true,"kind":"folder","path":"/home/arhik","folder":{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false},"remote":true}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":false,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":18,"dir_count":7,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":false,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":18,"dir_count":7,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: computer-use: received
+│   id = "06f5a3f4-e9de-4684-aa88-70e35d2aef2a"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "06f5a3f4-e9de-4684-aa88-70e35d2aef2a"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+[ Info: [ui-drop] mutate workspaceAddRemoteDevice = {"success":true,"kind":"folder","path":"/home/arhik","folder":{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":14,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false},"remote":true}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":false,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":18,"dir_count":7,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":14,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":true,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":true},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":14,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] mutate workspacePinRoot = {"success":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":false}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":false,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":14,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":false,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":14,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] mutate workspacePinRoot = {"success":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":true}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":true,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":true},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":14,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","root_path":"/Users/arhik/.julia/dev/Flooty","root_pinned":true,"folders":[{"id":"97ab1f0b-004a-465e-8d1e-b7d7954782c8","name":"Flooty","path":"/Users/arhik/.julia/dev/Flooty","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":true},{"id":"47d30afb-5f7f-4ea2-9b9c-99854506deaa","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":14,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":false,"pinned":false}],"summary":{"workspace_id":"7b0fd445-88f1-4af3-8c3a-62ed81437223","name":"069165a8-6040-4364-a9fa-1f8e087b0bf0","folder_count":2,"readable":2,"writable":2,"executable":2,"locked":0,"attention_count":0}}
+[ Info: Server on 127.0.0.1:0 closing

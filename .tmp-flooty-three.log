@@ -1,0 +1,9 @@
+computer-use: bind entered id=909117e4-5eb4-43db-bfca-43a899c3a977 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=909117e4-5eb4-43db-bfca-43a899c3a977 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=ddde55eb-ea9e-4a68-9b4d-093e0a1eb570 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=ddde55eb-ea9e-4a68-9b4d-093e0a1eb570 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=1fcaaf72-cacb-4d5f-9b4b-346700207c86 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=1fcaaf72-cacb-4d5f-9b4b-346700207c86 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done

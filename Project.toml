@@ -4,21 +4,34 @@ version = "0.1.0"
 authors = ["Arhik <arhik23@gmail.com>"]
 
 [deps]
+Base64 = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 BufferedStreams = "e1450e63-4bb3-523b-b2a4-4ffa8c0fd77d"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+FileWatching = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
 FlootyAbstract = "cebe1fc3-b0aa-42c6-ad50-daf6444249a8"
 FlootyBase = "d7457f72-71a4-4f9c-bcc7-a89b19590879"
 FlootyCompute = "c6a93525-8e48-4f82-b680-707338322753"
 FlootyCore = "3ce61351-72ed-44ec-8032-8eb5e2b0efae"
+FlootyEditor = "0b918cbc-448e-4084-9414-955a0e2ffd8a"
+FlootyFileSystem = "ae1d65f3-ba2e-4e13-945f-4864448a7f29"
+FlootyFileTree = "f3f16f31-6b9b-4059-9a3c-102efd888099"
 FlootyHub = "508710d8-3e3a-4883-b65f-5cbb141de57d"
+FlootyLayout = "a102ac74-dd30-45cb-bc4c-465fcdc18c77"
+FlootyMCP = "5774a45d-c667-4aa8-ac75-c3f4023015db"
+FlootyPDF = "576ef5c0-6962-46fa-8aa9-095d196e482f"
 FlootyPTYLayer = "c5102509-7890-4b11-b871-c99182d1d95f"
+FlootyPermissions = "bb696aea-d332-4193-b638-9772a39ae69b"
 FlootyPersistence = "fef2fbbe-16ef-428b-8433-3c3d4a0a1e42"
 FlootySessions = "963c42d5-230d-4615-aa6e-0698ef3b700d"
 FlootyStreams = "6174e9c5-3b68-4377-bc3a-426e3f12d78b"
+FlootyTypst = "74e97f80-0c3e-4f71-a3df-a472ecd08ebf"
+FlootyWebViews = "b18a79ae-3e71-4ab7-b354-dc69cbddb738"
+FlootyWorkspaces = "8eaee756-10f8-4ffe-a99b-aa996c0071ce"
 HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
-StructTypes = "856f2bd8-1eba-4b0a-8007-ebc267875bd4"
+Sockets = "6462fe0b-24de-5631-8697-dd941f90decc"
+StructUtils = "ec057cc2-7a8d-4b58-b3b3-92acb9f63b42"
 UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 WebIO = "0f1e0344-ec1d-5b48-a673-e5cf874b6c29"
 
@@ -27,20 +40,31 @@ FlootyAbstract = {path = "../FlootyAbstract"}
 FlootyBase = {path = "../FlootyBase"}
 FlootyCompute = {path = "../FlootyCompute"}
 FlootyCore = {path = "../FlootyCore"}
+FlootyEditor = {path = "../FlootyEditor"}
+FlootyFileSystem = {path = "../FlootyFileSystem"}
+FlootyFileTree = {path = "../FlootyFileTree"}
 FlootyHub = {path = "../FlootyHub"}
+FlootyLayout = {path = "../FlootyLayout"}
+FlootyMCP = {path = "../FlootyMCP"}
+FlootyPDF = {path = "../FlootyPDF"}
 FlootyPTYLayer = {path = "../FlootyPTYLayer"}
+FlootyPermissions = {path = "../FlootyPermissions"}
 FlootyPersistence = {path = "../FlootyPersistence"}
 FlootySessions = {path = "../FlootySessions"}
 FlootyStreams = {path = "../FlootyStreams"}
+FlootyTypst = {path = "../FlootyTypst"}
+FlootyWebViews = {path = "../FlootyWebViews"}
+FlootyWorkspaces = {path = "../FlootyWorkspaces"}
 WebIO = {path = "../WebIO"}
 
 [compat]
 BufferedStreams = "1.2.2"
+FileWatching = "1.11.0"
 FlootyCore = "0.1"
 HTTP = "1.11.0"
 JSON = "1"
 Logging = "1.11.0"
-StructTypes = "1.11.1"
+StructUtils = "2.12"
 julia = "1.10"
 
-[apps.flooty]
+[apps.flooty-workspace]

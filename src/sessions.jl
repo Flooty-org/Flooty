@@ -9,8 +9,11 @@
 
 using UUIDs
 
+abstract type AbstractSession end
+abstract type AbstractPanelSession <: AbstractSession end
+
 "One user-visible session. `:chat` today; `:terminal`/`:typst` become children."
-Base.@kwdef mutable struct ChatSession
+Base.@kwdef mutable struct ChatSession <: AbstractSession
     id::String = string("chat-", uuid4())
     kind::Symbol = :chat
     parent::Union{Nothing,String} = nothing
@@ -28,9 +31,9 @@ conversationOf(s::ChatSession) = conversationFor(s.id)
 A spawned TERMINAL session: the root chat's child. Two interfaces (the terminal
 pane and its chat rail), so two monitors; its driver is the terminal agent loop.
 """
-Base.@kwdef mutable struct TerminalSession
+Base.@kwdef mutable struct TerminalSession <: AbstractSession
     id::String
-    kind::Symbol = :terminal          # :terminal | :ssh
+    kind::Symbol = :terminal          # terminal transport; remote != "" means SSH
     remote::String = ""               # ssh target (user@host)
     parent::Union{Nothing,String} = nothing
     children::Vector{String} = String[]
@@ -41,12 +44,17 @@ Base.@kwdef mutable struct TerminalSession
     created_at::Float64 = time()
 end
 
-"""
-A BROWSER session: its own web panel (URL bar + iframe) and chat rail. The
-driver navigates/replies; page content is not readable cross-origin (navigation
-is the action surface).
-"""
-Base.@kwdef mutable struct BrowserSession
+abstract type TerminalTransport end
+struct LocalTerminalTransport <: TerminalTransport end
+struct SSHTerminalTransport <: TerminalTransport end
+
+terminal_transport(ts::TerminalSession) =
+    isempty(strip(ts.remote)) ? LocalTerminalTransport() : SSHTerminalTransport()
+terminal_transport(::Any) = LocalTerminalTransport()
+is_ssh_transport(x) = terminal_transport(x) isa SSHTerminalTransport
+
+abstract type AbstractBrowserSession end
+Base.@kwdef mutable struct BrowserSession <: AbstractPanelSession
     id::String = string("browser-", uuid4())
     parent::Union{Nothing,String} = nothing
     children::Vector{String} = String[]
@@ -57,12 +65,56 @@ Base.@kwdef mutable struct BrowserSession
     created_at::Float64 = time()
 end
 
+Base.@kwdef mutable struct TypstSession <: AbstractPanelSession
+    id::String = string("typst-", uuid4())
+    parent::Union{Nothing,String} = nothing
+    children::Vector{String} = String[]
+    path::String = ""
+    project_root::String = ""
+    editor_id::String = ""
+    pdf_id::String = ""
+    url::String = ""
+    status::String = "editing"
+    interfaces::Vector{Symbol} = Symbol[:typst, :editor, :pdf, :chat]
+    layout::Symbol = :typst
+    created_at::Float64 = time()
+end
+
+Base.@kwdef mutable struct WorkspaceSession <: AbstractPanelSession
+    id::String = string("workspace-", uuid4())
+    parent::Union{Nothing,String} = nothing
+    children::Vector{String} = String[]
+    path::String = ""
+    status::String = "idle"
+    interfaces::Vector{Symbol} = Symbol[:workspace, :chat]
+    layout::Symbol = :workspace
+    created_at::Float64 = time()
+end
+
+abstract type AbstractFileTreeSession end
+Base.@kwdef mutable struct FileTreeSession <: AbstractPanelSession
+    id::String = string("filetree-", uuid4())
+    parent::Union{Nothing,String} = nothing
+    children::Vector{String} = String[]
+    folder_id::String = ""
+    status::String = "idle"
+    interfaces::Vector{Symbol} = Symbol[:filetree, :chat]
+    layout::Symbol = :filetree
+    created_at::Float64 = time()
+end
+
 const SESSIONS = Dict{String,Any}()
 const SESSIONS_LOCK = ReentrantLock()
 const CHAT_SESSION = Ref{Union{Nothing,ChatSession}}(nothing)
 
 registerSession!(s) = lock(SESSIONS_LOCK) do
     SESSIONS[s.id] = s
+    try
+        ensureDefaultWorkspace!(s)
+    catch err
+        @debug "Flooty workspace auto-register failed" exception = err
+    end
+    _registerGraphSession!(s)
     return s
 end
 
@@ -78,17 +130,26 @@ function registerTerminalSession!(repl; parent_id::Union{Nothing,AbstractString}
     isempty(id) && return nothing
     return lock(SESSIONS_LOCK) do
         held = get(SESSIONS, id, nothing)
-        held !== nothing && return held
+        if held !== nothing
+            ensureDefaultWorkspace!(held)
+            held isa TerminalSession && !isempty(strip(held.remote)) &&
+                Threads.@spawn try registerRemoteWorkspaceSession!(held; force_root = true) catch err; @debug "remote workspace registration failed" exception = err end
+            return held
+        end
         parent = parent_id === nothing || isempty(parent_id) ? nothing : String(parent_id)
         ts = TerminalSession(id = id, parent = parent, repl = repl,
-                             kind = Symbol(kind), remote = String(remote))
+                             kind = :terminal, remote = String(remote))
         SESSIONS[id] = ts
+        _registerGraphSession!(ts)
         if parent !== nothing && haskey(SESSIONS, parent)
             p = SESSIONS[parent]
-            if p isa ChatSession || p isa TerminalSession || p isa BrowserSession
+            if p isa AbstractSession
                 id in p.children || push!(p.children, id)
             end
         end
+        ensureDefaultWorkspace!(ts)
+        !isempty(strip(remote)) &&
+            Threads.@spawn try registerRemoteWorkspaceSession!(ts; force_root = true) catch err; @debug "remote workspace registration failed" exception = err end
         return ts
     end
 end
@@ -128,14 +189,14 @@ function setParent!(id::AbstractString, newParentId::AbstractString)
         old = sess.parent
         if old !== nothing
             p = get(SESSIONS, old, nothing)
-            if p isa ChatSession || p isa TerminalSession || p isa BrowserSession
+            if p isa AbstractSession
                 filter!(!=(child), p.children)
             end
         end
         sess.parent = isempty(parent) ? nothing : parent
         if !isempty(parent)
             p = get(SESSIONS, parent, nothing)
-            if p isa ChatSession || p isa TerminalSession || p isa BrowserSession
+            if p isa AbstractSession
                 child in p.children || push!(p.children, child)
             end
         end
@@ -151,8 +212,7 @@ function descendantsOf(id::AbstractString)
         cur = pop!(stack)
         node = get(SESSIONS, cur, nothing)
         node === nothing && continue
-        kids = (node isa ChatSession || node isa TerminalSession ||
-                node isa BrowserSession) ? node.children : String[]
+        kids = (node isa AbstractSession) ? node.children : String[]
         for cid in kids
             cid in out || push!(out, cid)
             push!(stack, cid)
@@ -166,7 +226,7 @@ function detachSession!(sess)
     parent = sess.parent
     if parent !== nothing
         p = sessionForId(parent)
-        if p isa ChatSession || p isa TerminalSession || p isa BrowserSession
+        if p isa AbstractSession
             filter!(!=(sess.id), p.children)
         end
     end
@@ -178,6 +238,7 @@ end
 
 "Close descendants first, then the session itself; collect ids for the page."
 function closeSessionSubtree!(sess, closed::Vector{String})
+    captureAndCloseMainContext!(sess)
     for cid in copy(sess.children)
         child = sessionForId(cid)
         child === nothing && continue
@@ -197,12 +258,22 @@ function closeSessionSubtree!(sess, closed::Vector{String})
             @debug "closeSessionSubtree!: terminal kill failed" exception = err
         end
     end
-    stopChatMonitor!(String(sess.id))
-    try
-        stopTrajectoryMonitor!(sess isa TerminalSession && sess.repl !== nothing ? sess.repl : sess)
-    catch
+    layer = sess === nothing || sess isa TerminalSession ? nothing : FlootyAbstract.session_layer_for_session!(sess)
+    if layer !== nothing
+        try
+            layer.close(sess)
+        catch err
+            @debug "closeSessionSubtree!: layer close failed" exception = err
+            detachSession!(sess)
+        end
+    else
+        stopChatMonitor!(String(sess.id))
+        try
+            stopTrajectoryMonitor!(sess isa TerminalSession && sess.repl !== nothing ? sess.repl : sess)
+        catch
+        end
+        detachSession!(sess)
     end
-    detachSession!(sess)
     push!(closed, String(sess.id))
     return nothing
 end
@@ -254,6 +325,7 @@ function unlinkTerminalSession!(repl)
         stopTrajectoryMonitor!(repl)
     catch
     end
+    captureAndCloseMainContext!(repl)
     return lock(SESSIONS_LOCK) do
         ts = get(SESSIONS, id, nothing)
         ts === nothing && return false
@@ -268,7 +340,7 @@ function unlinkTerminalSession!(repl)
         if ts isa TerminalSession && ts.parent !== nothing &&
            haskey(SESSIONS, ts.parent)
             p = SESSIONS[ts.parent]
-            if p isa ChatSession || p isa TerminalSession || p isa BrowserSession
+            if p isa AbstractSession
                 filter!(!=(id), p.children)
             end
         end
@@ -282,6 +354,8 @@ function ensureRootChatSession!()
     s === nothing || return s
     s = registerSession!(ChatSession())
     CHAT_SESSION[] = s
+    registerRootUtility!(s)
+    ensureRootContext!(s)
     return s
 end
 
@@ -304,7 +378,7 @@ const PARENT_NOTES_LOCK = ReentrantLock()
 
 "Record a child trace for its parent's driver. Root sessions have no parent."
 function pushTraceToParent!(sess, tr::SessionTrace)
-    parent = sess isa ChatSession || sess isa TerminalSession ? sess.parent : nothing
+    parent = sess isa AbstractSession ? sess.parent : nothing
     parent === nothing && return false
     lock(PARENT_NOTES_LOCK) do
         push!(get!(Vector{String}, PARENT_NOTES, String(parent)),
@@ -368,7 +442,7 @@ end
 "Child session objects (TerminalSession/ChatSession) in creation order."
 function childSessions(sess)
     node = sessionNode(sess)
-    (node isa ChatSession || node isa TerminalSession || node isa BrowserSession) ||
+    (node isa AbstractSession) ||
         return Any[]
     out = Any[]
     for id in copy(node.children)
@@ -406,7 +480,7 @@ end
 
 "Driver-published, concrete session status (mirrored to the parent)."
 function setSessionStatus!(sess, status::AbstractString)
-    (sess isa ChatSession || sess isa TerminalSession || sess isa BrowserSession) ||
+    (sess isa AbstractSession) ||
         return nothing
     sess.status = String(status)
     return nothing
@@ -681,6 +755,28 @@ The chat INTERFACE reports interaction. `typing` updates the standing watcher's
 draft and activity; `pause` marks it settled; `attach` starts the watcher. The
 loop decides when the draft is model-worthy.
 """
+function pdfInteractionTrace!(session_id::AbstractString, kind::AbstractString,
+                                text::AbstractString)::Bool
+    sess = sessionForId(session_id)
+    sess === nothing && return false
+    eventKind = lowercase(strip(String(kind)))
+    eventText = strip(String(text))
+    isempty(eventText) && (eventText = eventKind)
+    # Notes carry user comments and the quoted text they anchor to; keep the
+    # payload bounded so a long comment cannot flood the agent's context.
+    eventText = String(first(eventText, 300))
+    pushMonitorNote!(sess, eventKind * ": " * eventText; source = :pdf)
+    wv = FlootyPTYLayer.activeTerminalUiWebview()
+    if wv !== nothing
+        try
+            pushAgentEventToWindow(wv, AgentMonitorThinkingEvent(
+                String(session_id), "pdf: " * eventText; monitor = :pdf))
+        catch
+        end
+    end
+    return true
+end
+
 function chatInteractionTrace!(session_id::AbstractString, kind::AbstractString,
                                text::AbstractString, idle_s::Real)::Bool
     sess = sessionForId(session_id)
@@ -719,6 +815,13 @@ end
 function chatTurnMessages(sess::ChatSession)::Vector{OllamaMessage}
     conv = conversationOf(sess)
     msgs = OllamaMessage[OllamaMessage(role = "system", content = CHAT_SYSTEM_PROMPT)]
+    gpuNote = try
+        gpuUsageBrief()
+    catch
+        ""
+    end
+    isempty(gpuNote) || push!(msgs, OllamaMessage(
+        role = "system", content = "CURRENT GPU STATE: " * gpuNote))
     for n in takeParentNotes!(sess.id)
         push!(msgs, OllamaMessage(role = "user", content = "STEER: " * n))
     end

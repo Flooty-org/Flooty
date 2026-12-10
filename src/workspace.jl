@@ -82,7 +82,8 @@ function _pruneInvalidWorkspaceFolders!(key::AbstractString)
     return ws
 end
 
-function _setWorkspaceRoot!(key::AbstractString, path::AbstractString; pinned::Bool = false, provider = nothing)
+function _setWorkspaceRoot!(key::AbstractString, path::AbstractString; pinned::Bool = false, provider = nothing,
+                            notify::Bool = true)
     ws = ensureWorkspace!(key)
     existing = _workspaceRoot(key)
     # If the caller did not name a provider but the current root folder has one
@@ -122,7 +123,13 @@ function _setWorkspaceRoot!(key::AbstractString, path::AbstractString; pinned::B
     lock(WORKSPACE_ROOTS_LOCK) do
         WORKSPACE_ROOTS[String(key)] = state
     end
-    workspace_file_change!(key, string(folder.id), clean, "permission_change")
+    # Always push a LIGHT root update so the UI shows the new root immediately.
+    # The expensive file-tree walk (workspace_file_change!) is deferred to pin,
+    # first agent interaction, or an explicit refresh — never inline with `cd`.
+    workspace_root_changed!(key, string(folder.id), clean, Bool(pinned))
+    if notify
+        workspace_file_change!(key, string(folder.id), clean, "permission_change")
+    end
     return state
 end
 const WORKSPACE_REQUESTS = Dict{UUID,NamedTuple}()
@@ -631,7 +638,7 @@ function updateTerminalWorkspaceRoot!(sess, path::AbstractString)
         _validRemoteWorkspacePath(String(path)) || return _workspaceRoot(key)
         root = _workspaceRoot(key)
         root !== nothing && root.pinned && return root
-        return _setRemoteWorkspaceRoot!(ts, key, String(path))
+        return _setRemoteWorkspaceRoot!(ts, key, String(path); notify = false)
     end
     _validWorkspacePath(String(path)) || return _workspaceRoot(key)
     root = _workspaceRoot(key)
@@ -646,7 +653,7 @@ function updateTerminalWorkspaceRoot!(sess, path::AbstractString)
         end
         return root
     end
-    return _setWorkspaceRoot!(key, path; pinned = false)
+    return _setWorkspaceRoot!(key, path; pinned = false, notify = false)
 end
 
 function pinWorkspaceRootForSession!(sess)
@@ -781,6 +788,39 @@ function workspace_file_change!(key::AbstractString, folderId::AbstractString, p
         end
     catch err
         @debug "Flooty workspace file change failed" exception = err
+    end
+    return nothing
+end
+
+"""
+    workspace_root_changed!(key, folder_id, path, pinned)
+
+Lightweight UI push for a `cd`: update the root chip immediately WITHOUT the
+file-change refresh (which walks the tree and re-fetches every folder).
+"""
+function workspace_root_changed!(key::AbstractString, folder_id::AbstractString,
+                                 path::AbstractString, pinned::Bool = false)
+    wv = try
+        FlootyPTYLayer.activeTerminalUiWebview()
+    catch
+        nothing
+    end
+    wv === nothing && return nothing
+    payload = Dict("session_id" => isempty(key) ? "" : String(key),
+                   "folder_id" => String(folder_id), "path" => String(path),
+                   "pinned" => Bool(pinned))
+    script = "window.flootyWorkspaceRootChanged && window.flootyWorkspaceRootChanged(" *
+             JSON.json(payload) * ");"
+    try
+        FlootyPTYLayer.Webviews.dispatch(wv) do
+            try
+                FlootyPTYLayer.Webviews.eval!(wv, script)
+            catch err
+                @debug "workspace root push failed" exception = err
+            end
+        end
+    catch err
+        @debug "workspace root dispatch failed" exception = err
     end
     return nothing
 end
@@ -1149,7 +1189,11 @@ function listWorkspaceFiles(key::AbstractString, folderId::Union{AbstractString,
         for (root, dirs, files) in walkdir(folder.path)
             depth = count(==(Base.Filesystem.path_separator), relpath(root, folder.path)) + (relpath(root, folder.path) == "." ? 0 : 1)
             depth > maxDepth && continue
+            # Prune heavy/irrelevant trees (.git, node_modules, …) so a search
+            # does not walk tens of thousands of files (was a major UI stall).
+            filter!(d -> !should_skip(d), dirs)
             for file in files
+                should_skip(file) && continue
                 push!(out, relpath(joinpath(root, file), folder.path))
                 length(out) >= limit && return (true, out)
             end
@@ -1174,7 +1218,9 @@ function searchWorkspaceFiles(key::AbstractString, query::AbstractString, folder
         hasFolderPermission(folder, :read) || continue
         try
             for (root, dirs, files) in walkdir(folder.path)
+                filter!(d -> !should_skip(d), dirs)
                 for file in files
+                    should_skip(file) && continue
                     target = joinpath(root, file)
                     try
                         size = filesize(target)

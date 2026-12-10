@@ -442,6 +442,16 @@ function editorEventHandler(kind::AbstractString, session_id::AbstractString, pa
             scheduleTypstCompile(project)
         end
         return nothing
+    elseif k == "select"
+        # Tab switch: adopt the already-loaded buffer as the active file WITHOUT
+        # reading from disk (remote/SSH paths are not readable on this host).
+        requested = strip(String(get(payload, :path, get(payload, "path", ""))))
+        content = String(get(payload, :content, get(payload, "content", "")))
+        if !isempty(requested)
+            FlootyEditor.set_file!(editor, requested; read_content = false, allow_missing = true)
+        end
+        FlootyEditor.set_content!(editor, content; source = "viewer")
+        return nothing
     elseif k == "selection"
         fromIndex = try Int(get(payload, :from, get(payload, "from", 0))) catch; return nothing; end
         line = try Int(get(payload, :line, get(payload, "line", 1))) catch; 1; end
@@ -723,3 +733,92 @@ newEditorSessionHandler(parent_id::AbstractString = "", path::AbstractString = "
     launchEditorSession!(parent_id; path = isempty(path) ? "" : path,
                          name = isempty(name) ? "Editor" : name,
                          content = content)
+
+"""
+    switchEditorTabInWindow(path) -> Bool
+
+Ask the live code editor (if any) to activate the tab for `path`. Runs on the
+UI thread via dispatch so the browser DOM is touched only there.
+"""
+function switchEditorTabInWindow(path::AbstractString)::Bool
+    wv = FlootyPTYLayer.activeTerminalUiWebview()
+    wv === nothing && return false
+    script = "if (window.editorLayer && typeof window.editorLayer.api === 'function') { " *
+             "var a = window.editorLayer.api(); if (a && typeof a.switchTab === 'function') " *
+             "a.switchTab(" * JSON.json(String(path)) * "); }"
+    try
+        FlootyPTYLayer.Webviews.dispatch(wv) do
+            FlootyPTYLayer.Webviews.eval!(wv, script)
+        end
+        return true
+    catch err
+        @debug "editor tab switch push failed" exception = err
+        return false
+    end
+end
+
+"Content grep across the editor session's workspace folders (for the command palette/agent)."
+function editorGrepHandler(session_id::AbstractString, query::AbstractString)
+    editor = sessionForId(String(session_id))
+    editor === nothing && return Dict("success" => false, "error" => "editor not found", "matches" => Any[])
+    q = strip(String(query))
+    isempty(q) && return Dict("success" => true, "matches" => Any[])
+    key = _workspaceKey(editor)
+    # Remote SSH workspaces live on the other host: ask its bridge to grep
+    # (cached/background there) before falling back to local paths.
+    out = Any[]
+    sid = String(session_id)
+    resp = try
+        remoteWorkspaceCall(sid, "workspaceSearchFiles", Dict("query" => q))
+    catch err
+        @debug "editor remote grep failed" exception = err
+        nothing
+    end
+    if resp === nothing
+        fallback = LAST_REMOTE_WORKSPACE_ID[]
+        if !isempty(fallback)
+            resp = try
+                remoteWorkspaceCall(fallback, "workspaceSearchFiles", Dict("query" => q))
+            catch err
+                @debug "editor remote grep fallback failed" exception = err
+                nothing
+            end
+        end
+    end
+    if resp !== nothing
+        for f in get(resp, "files", Any[])
+            f isa AbstractDict || continue
+            file = String(get(f, "file", get(f, "path", "")))
+            isempty(file) || push!(out, Dict("folder_id" => String(get(f, "folder_id", "")), "file" => file))
+        end
+        return Dict("success" => true, "matches" => out)
+    end
+    ok, matches = searchWorkspaceFiles(key, q, nothing; maxResults = 40)
+    out = [Dict("folder_id" => String(get(m, "folder_id", "")), "file" => String(get(m, "file", ""))) for m in matches]
+    # Fallback: the editor's project root may not be a granted workspace folder.
+    # Grep it directly (pruned) so the palette can still find code in the editor.
+    if isempty(out)
+        root = String(editor.project_root)
+        if !isempty(root) && isdir(root)
+            needle = lowercase(q)
+            try
+                for (dir, dirs, files) in walkdir(root)
+                    filter!(d -> !startswith(d, ".") && d != "node_modules" && d != ".git" && d != "dist" && d != "build", dirs)
+                    for f in files
+                        target = joinpath(dir, f)
+                        try
+                            filesize(target) > 262144 && continue
+                            occursin(needle, lowercase(read(target, String))) || continue
+                            push!(out, Dict("folder_id" => "", "file" => relpath(target, root)))
+                            length(out) >= 40 && return Dict("success" => true, "matches" => out)
+                        catch
+                        end
+                    end
+                end
+            catch err
+                @debug "editor project-root grep failed" exception = err
+            end
+        end
+    end
+    Dict("success" => true, "matches" => out)
+end

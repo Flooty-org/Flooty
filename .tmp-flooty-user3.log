@@ -1,0 +1,19 @@
+computer-use: bind entered id=0300e7cf-3be0-413b-9f85-510a9393eb0a payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=0300e7cf-3be0-413b-9f85-510a9393eb0a ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=b5f70659-4551-4e8a-b365-2aafcdcd6837 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=b5f70659-4551-4e8a-b365-2aafcdcd6837 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+ssh: connect to host 169.254.244.2 port 22: Operation timed out
+computer-use: bind entered id=eabf696e-fede-4a08-ba74-5556a1ba4383 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=eabf696e-fede-4a08-ba74-5556a1ba4383 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+ssh: connect to host 169.254.244.2 port 22: Operation timed out
+ssh: connect to host 169.254.244.2 port 22: Operation timed out
+ssh: connect to host 169.254.244.2 port 22: Host is down
+ssh: connect to host 169.254.244.2 port 22: Host is down
+ssh: connect to host 169.254.244.2 port 22: Host is down
+ssh: connect to host 169.254.244.2 port 22: Host is down
+ssh: connect to host 169.254.244.2 port 22: Host is down
+ssh: connect to host 169.254.244.2 port 22: Host is down
+ssh: connect to host 169.254.244.2 port 22: Host is down

@@ -1,0 +1,81 @@
+computer-use: bind entered id=75f705c3-56c0-4d61-a708-a69170236d61 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=75f705c3-56c0-4d61-a708-a69170236d61 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=941e0982-cd5b-4009-9d17-e8baee5186d8 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=941e0982-cd5b-4009-9d17-e8baee5186d8 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=bd824dae-d0b9-49ea-8e81-cea1a66173a3 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=bd824dae-d0b9-49ea-8e81-cea1a66173a3 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=123626bf-5bf9-4429-9739-5c3de70ed470 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=123626bf-5bf9-4429-9739-5c3de70ed470 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=a57175fb-d76b-4dc4-b51f-7d9b143b6743 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=a57175fb-d76b-4dc4-b51f-7d9b143b6743 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=e98d5f65-5576-4539-9f8d-93885228059a payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=e98d5f65-5576-4539-9f8d-93885228059a ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: flootyWebUi: terminal bindings registered
+┌ Info: computer-use: listening
+│   host = "127.0.0.1"
+└   port = 57610
+┌ Info: flootyWebUi: terminal UI running
+│   url = "http://127.0.0.1:57608/index.html"
+│   width = 1280
+└   height = 860
+┌ Info: flootyWebUi: data channel
+└   port = 57609
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"01328b44-c5bf-498f-a24a-78de4864fb29","name":"chat-40e42862-a74d-496f-b706-5c5a226bc67e","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"01328b44-c5bf-498f-a24a-78de4864fb29","name":"chat-40e42862-a74d-496f-b706-5c5a226bc67e","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Info: computer-use: received
+│   id = "75f705c3-56c0-4d61-a708-a69170236d61"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "75f705c3-56c0-4d61-a708-a69170236d61"
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"01328b44-c5bf-498f-a24a-78de4864fb29","name":"chat-40e42862-a74d-496f-b706-5c5a226bc67e","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"01328b44-c5bf-498f-a24a-78de4864fb29","name":"chat-40e42862-a74d-496f-b706-5c5a226bc67e","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: computer-use: received
+│   id = "941e0982-cd5b-4009-9d17-e8baee5186d8"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "941e0982-cd5b-4009-9d17-e8baee5186d8"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: computer-use: received
+│   id = "bd824dae-d0b9-49ea-8e81-cea1a66173a3"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "bd824dae-d0b9-49ea-8e81-cea1a66173a3"
+┌ Info: computer-use: received
+│   id = "123626bf-5bf9-4429-9739-5c3de70ed470"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "123626bf-5bf9-4429-9739-5c3de70ed470"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: computer-use: received
+│   id = "a57175fb-d76b-4dc4-b51f-7d9b143b6743"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "a57175fb-d76b-4dc4-b51f-7d9b143b6743"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: computer-use: received
+│   id = "e98d5f65-5576-4539-9f8d-93885228059a"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "e98d5f65-5576-4539-9f8d-93885228059a"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+[ Info: Server on 127.0.0.1:0 closing

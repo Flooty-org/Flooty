@@ -1,0 +1,39 @@
+computer-use: bind entered id=7880e472-54b3-414a-949a-5abb7403333a payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=7880e472-54b3-414a-949a-5abb7403333a ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=9acf29ea-2ad9-4dbd-9d69-8917dd82ad28 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=9acf29ea-2ad9-4dbd-9d69-8917dd82ad28 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+computer-use: bind entered id=5f7f61bd-b753-4719-a7fb-bfafca95afc8 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=5f7f61bd-b753-4719-a7fb-bfafca95afc8 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+computer-use: bind entered id=40eade75-0267-4b20-9115-fc7528729b26 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=40eade75-0267-4b20-9115-fc7528729b26 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done

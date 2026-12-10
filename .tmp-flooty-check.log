@@ -1,0 +1,95 @@
+computer-use: bind entered id=a80f983a-8c86-4a0c-ab56-dbb0fe4115b7 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=a80f983a-8c86-4a0c-ab56-dbb0fe4115b7 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=d862a284-b314-4356-a6fe-790746914145 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=d862a284-b314-4356-a6fe-790746914145 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+sh: 1: cannot create /home/arhik/: Is a directory
+[ Info: Loaded flootycompute library from /Users/arhik/.julia/dev/FlootyCompute/src/../build/libflootycompute.dylib
+┌ Info: [FlootyCompute] inference forwarding configured
+└   url = "http://127.0.0.1:4434/v1/chat/completions"
+┌ Info: [FlootyCompute] node started
+│   nodeId = "b03ab37cb7992d17f9bcf9c3f20c5e2bdea6c03d1709e549086d3bfad4af3a29"
+└   p2pPort = 0
+[ Info: Listening on: 127.0.0.1:8081, thread id: 1
+┌ Info: WebSocket server started
+│   host = "127.0.0.1"
+└   port = 8081
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: flootyWebUi: terminal bindings registered
+┌ Info: computer-use: listening
+│   host = "127.0.0.1"
+└   port = 61002
+┌ Info: flootyWebUi: terminal UI running
+│   url = "http://127.0.0.1:61000/index.html"
+│   width = 1280
+└   height = 860
+┌ Info: flootyWebUi: data channel
+└   port = 61001
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"6f479733-e615-4d3b-aa1d-453311b3e337","name":"chat-740a445f-c515-4d02-b860-151b2db0816e","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"6f479733-e615-4d3b-aa1d-453311b3e337","name":"chat-740a445f-c515-4d02-b860-151b2db0816e","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Info: computer-use: received
+│   id = "a80f983a-8c86-4a0c-ab56-dbb0fe4115b7"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "a80f983a-8c86-4a0c-ab56-dbb0fe4115b7"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: computer-use: received
+│   id = "d862a284-b314-4356-a6fe-790746914145"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "d862a284-b314-4356-a6fe-790746914145"
+┌ Error: computer-use: readline failed
+│   exception = IOError: read: connection reset by peer (ECONNRESET)
+└ @ FlootyPTYLayer ~/.julia/dev/FlootyPTYLayer/src/computerUse.jl:58
+┌ Info: flootyWebUi: terminal created (session-backed)
+│   id = "9bd3f591-f3a5-465a-8e30-4b507ecb1d74"
+└   pid = 10487
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"6f479733-e615-4d3b-aa1d-453311b3e337","name":"chat-740a445f-c515-4d02-b860-151b2db0816e","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"6f479733-e615-4d3b-aa1d-453311b3e337","name":"chat-740a445f-c515-4d02-b860-151b2db0816e","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"c758a2bf-2838-46f6-8d52-431658d5d645","name":"9bd3f591-f3a5-465a-8e30-4b507ecb1d74","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"dd31f932-0f50-4eda-8a83-9aee3695333b","root_path":"/home/arhik","root_pinned":false,"folders":[{"id":"dd31f932-0f50-4eda-8a83-9aee3695333b","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":0,"dir_count":0,"count_truncated":true,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false}],"summary":{"workspace_id":"c758a2bf-2838-46f6-8d52-431658d5d645","name":"9bd3f591-f3a5-465a-8e30-4b507ecb1d74","folder_count":1,"readable":1,"writable":1,"executable":1,"locked":0,"attention_count":0}}
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"c758a2bf-2838-46f6-8d52-431658d5d645","name":"9bd3f591-f3a5-465a-8e30-4b507ecb1d74","kind":"terminal","layout":"terminal","workspace_visible":true,"terminal":true,"root_folder_id":"dd31f932-0f50-4eda-8a83-9aee3695333b","root_path":"/home/arhik","root_pinned":false,"folders":[{"id":"dd31f932-0f50-4eda-8a83-9aee3695333b","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":16,"dir_count":24,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false}],"summary":{"workspace_id":"c758a2bf-2838-46f6-8d52-431658d5d645","name":"9bd3f591-f3a5-465a-8e30-4b507ecb1d74","folder_count":1,"readable":1,"writable":1,"executable":1,"locked":0,"attention_count":0}}
+[ Info: Server on 127.0.0.1:0 closing

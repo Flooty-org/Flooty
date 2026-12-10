@@ -50,16 +50,17 @@ function pickerValue(then)
     before = lock(() -> get(L.TERMINAL_BUFFER_CACHE, "__ptm__", ""), L.TERMINAL_BUFFER_LOCK)
     L.Webviews.eval!(wv, raw"""
         (function () {
-            var sel = document.getElementById('modelSelect');
+            var btn = document.getElementById('modelPickerBtn');
+            var label = document.getElementById('modelPickerLabel');
+            var mon = document.getElementById('monitorPickerLabel');
+            var dec = document.getElementById('decisionPickerLabel');
             var active = terminals[activeTerminalId] || {};
-            var mon = document.getElementById('monitorSelect');
-            var dec = document.getElementById('decisionSelect');
             window.flootyTerminalBufferReport(JSON.stringify({
                 terminal_id: '__ptm__',
-                text: JSON.stringify({ value: sel ? sel.value : null,
-                                       options: sel ? sel.options.length : 0,
-                                       monitor: mon ? mon.value : null,
-                                       decision: dec ? dec.value : null,
+                text: JSON.stringify({ value: label ? label.textContent : null,
+                                       options: document.querySelectorAll('#modelPickerList .mp-option').length,
+                                       monitor: mon ? mon.textContent : null,
+                                       decision: dec ? dec.textContent : null,
                                        activeId: active.juliaId || null,
                                        tabModel: active.model || null })
             })).catch(function () {});
@@ -93,10 +94,13 @@ function stepChange(txt)
     # guard), exactly as a user's click does.
     L.Webviews.eval!(wv, """
         (function () {
-            var sel = document.getElementById('modelSelect');
-            if (!sel) return;
-            sel.value = """ * repr(target[]) * """;
-            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            var btn = document.getElementById('modelPickerBtn');
+            if (!btn) return;
+            btn.click();
+            var opts = [...document.querySelectorAll('#modelPickerList .mp-option')];
+            var opt = opts.find(function (o) { return o.dataset.value === """ * repr(target[]) * """; });
+            if (!opt) { window.flootyDebug && window.flootyDebug('perTabModelPageProbe: option not found'); return; }
+            opt.click();
         })();
     """)
     Webviews.set_timeout(function ()

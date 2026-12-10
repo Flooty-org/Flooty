@@ -1,0 +1,24 @@
+[ Info: Loaded flootycompute library from /Users/arhik/.julia/dev/FlootyCompute/src/../build/libflootycompute.dylib
+┌ Info: [FlootyCompute] inference forwarding configured
+└   url = "http://127.0.0.1:4434/v1/chat/completions"
+┌ Info: [FlootyCompute] node started
+│   nodeId = "bbc53a0a8227386284d3953c9b534b199e59e9d2d5b59781ea5cec6d2df51801"
+└   p2pPort = 9091
+[ Info: Listening on: 127.0.0.1:8081, thread id: 1
+┌ Info: WebSocket server started
+│   host = "127.0.0.1"
+└   port = 8081
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: flootyWebUi: terminal bindings registered
+┌ Info: computer-use: listening
+│   host = "127.0.0.1"
+└   port = 56695
+┌ Info: flootyWebUi: terminal UI running
+│   url = "http://127.0.0.1:56693/index.html"
+│   width = 1280
+└   height = 860
+┌ Info: flootyWebUi: data channel
+└   port = 56694
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"376bdd79-8e8e-4064-8cf5-b4454067a39c","name":"chat-d339a133-3521-4332-8b46-7242e310f167","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"376bdd79-8e8e-4064-8cf5-b4454067a39c","name":"chat-d339a133-3521-4332-8b46-7242e310f167","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+[ Info: Server on 127.0.0.1:0 closing

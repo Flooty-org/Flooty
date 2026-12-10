@@ -309,7 +309,7 @@ function _apply_remote_cd!(ts::TerminalSession, candidate::AbstractString)::Bool
     # `.../DendriticArbor/DendriticArbor`), which then made `find` error and the
     # tree empty. One cheap `test -d` per changed cd.
     _remote_dir_exists(String(ts.remote), target) || return false
-    _setRemoteWorkspaceRoot!(ts, key, target; force = true)
+    _setRemoteWorkspaceRoot!(ts, key, target; force = true, notify = false)
     REMOTE_CWD[key] = String(target)
     REMOTE_LAST_CD[key] = String(target)
     return true
@@ -505,7 +505,7 @@ function detectRemoteTerminal!(sess::ReplSession)
 end
 
 function _setRemoteWorkspaceRoot!(sess, key::AbstractString, path::AbstractString;
-                                  force::Bool = false)
+                                  force::Bool = false, notify::Bool = true)
     root = _workspaceRoot(key)
     pinned = root !== nothing && root.pinned
     pinned && !force && return nothing
@@ -521,7 +521,7 @@ function _setRemoteWorkspaceRoot!(sess, key::AbstractString, path::AbstractStrin
     else
         # NOT pinned: move the root to the new pwd (shared _setWorkspaceRoot!
         # removes the old root folder and adds the new one — no accumulation).
-        _setWorkspaceRoot!(key, clean; pinned = false, provider = provider)
+        _setWorkspaceRoot!(key, clean; pinned = false, provider = provider, notify = notify)
     end
     REMOTE_CWD[String(key)] = clean
     return _workspaceRoot(key)

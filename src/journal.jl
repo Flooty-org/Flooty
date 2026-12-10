@@ -144,6 +144,10 @@ agent run continues (a transcript is a side record, not the task).
 function journalAppend!(conv; kind::AbstractString, role::AbstractString = "",
                         content = nothing, thinking = nothing,
                         tool_name = nothing, tool_call_id = nothing, ok = nothing,
+                        branch_id::AbstractString = "root",
+                        parent_event_id::Union{Nothing,Integer} = nothing,
+                        task_id::AbstractString = "",
+                        outcome::AbstractString = "",
                         payload = nothing)
     j = JOURNAL[]
     j === nothing && return nothing
@@ -171,9 +175,10 @@ function journalAppend!(conv; kind::AbstractString, role::AbstractString = "",
         adopted && FlootyPersistence.append_event!(j; kind = "session_adopted",
             session_uid = binding.uid, terminal_id = tid)
         id = FlootyPersistence.append_event!(j; kind = kind, session_uid = binding.uid,
-            terminal_id = tid, role = role, content = content, thinking = thinking,
-            tool_name = tool_name, tool_call_id = tool_call_id, ok = ok,
-            model = conv.model, agent = conv.agent, payload = payload,
+            terminal_id = tid, branch_id = branch_id, parent_event_id = parent_event_id,
+            task_id = task_id, outcome = outcome, role = role, content = content,
+            thinking = thinking, tool_name = tool_name, tool_call_id = tool_call_id,
+            ok = ok, model = conv.model, agent = conv.agent, payload = payload,
             cwd = try pwd() catch _; "" end)
     catch err
         @error "flooty: journal append failed (run continues)" kind exception = err
@@ -195,11 +200,13 @@ Event → message mapping (the projection that makes a session a query):
 `tool_result` → tool result. Lifecycle/status rows carry no message.
 """
 function journalConversation(id::AbstractString;
-                             maxMessages::Int = CONVERSATION_MAX_MESSAGES)::Conversation
+                             maxMessages::Int = CONVERSATION_MAX_MESSAGES,
+                             branch_id::AbstractString = "root")::Conversation
     conv = Conversation(String(id); maxMessages = maxMessages)
     j = JOURNAL[]
     j === nothing && return conv
-    for ev in FlootyPersistence.journal_events(j; session_uid = String(id))
+    for ev in FlootyPersistence.journal_events(j; session_uid = String(id),
+                                               branch_id = String(branch_id))
         msg = _journalEventMessage(ev)
         msg === nothing && continue
         FlootyAbstract.add_message!(conv, msg; model = ev.model, agent = ev.agent)

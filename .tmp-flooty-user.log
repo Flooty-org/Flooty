@@ -1,0 +1,19 @@
+computer-use: bind entered id=9df972ef-0e1d-412c-81d5-4551f5930022 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=9df972ef-0e1d-412c-81d5-4551f5930022 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=0c7e75b9-eb8f-4f0c-bd33-6263066c8bf1 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=0c7e75b9-eb8f-4f0c-bd33-6263066c8bf1 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+ssh: Could not resolve hostname 169.: nodename nor servname provided, or not known
+computer-use: bind entered id=0d0eda9b-d66b-4357-be0e-291788ecd091 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=0d0eda9b-d66b-4357-be0e-291788ecd091 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done

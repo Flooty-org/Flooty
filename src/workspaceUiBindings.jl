@@ -21,6 +21,11 @@ _workspace_ui_bool(obj, key, default = false) = begin
     v isa Bool ? v : Bool(default)
 end
 
+StructUtils.@defaults mutable struct UiResult
+    success::Bool = true
+    error::String = ""
+end
+
 _workspace_ui_ok() = "{\"success\":true}"
 _workspace_ui_error(message) = JSON.json(Dict("success" => false, "error" => String(message)))
 

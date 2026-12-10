@@ -178,11 +178,30 @@ function __init__()
         toggle_handler = editorToggleDirectoryHandler,
         review_handler = editorReviewHandler,
         git_diff_handler = editorGitDiffHandler,
-        read_handler = readEditorDocument))
+        read_handler = readEditorDocument,
+        grep_handler = editorGrepHandler))
     FlootyPTYLayer.addWebviewHook!(wv -> register_pdf_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
     FlootyPTYLayer.addWebviewHook!(wv -> register_document_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
     FlootyPTYLayer.addWebviewHook!(wv -> register_session_ui_bindings!(
         FlootyWebViews.WebViewBridge(wv), FlootyPTYLayer.PTYSessionUI(wv)))
+    FlootyPTYLayer.addWebviewHook!(wv -> register_model_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
+    # Push live prefill/decode throughput to the taskbar radial dials.
+    setThroughputHook!(function (t)
+        wv = FlootyPTYLayer.activeTerminalUiWebview()
+        wv === nothing && return nothing
+        script = "window.flootySetThroughput && window.flootySetThroughput(" *
+                 string(round(Int, clamp(t.prefill, 0, 10000))) * ", " *
+                 string(round(Int, clamp(t.decode, 0, 10000))) * ", " *
+                 string(round(Int, t.tokens)) * ");"
+        try
+            FlootyPTYLayer.Webviews.dispatch(wv) do
+                try FlootyPTYLayer.Webviews.eval!(wv, script) catch end
+            end
+        catch err
+            @debug "throughput UI push failed" exception = err
+        end
+        nothing
+    end)
     FlootyPTYLayer.addWebviewHook!(wv -> register_world_ui_bindings!(FlootyWebViews.WebViewBridge(wv)))
     FlootyPTYLayer.addAssetMount!("/viewer/", FlootyPDF.pdf_assets())
     try

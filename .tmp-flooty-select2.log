@@ -1,0 +1,86 @@
+computer-use: bind entered id=7748fa10-fce2-41d3-9ec7-a6c989dcc1c6 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=7748fa10-fce2-41d3-9ec7-a6c989dcc1c6 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=8a037a52-d21c-49d8-9f99-00893a45ad9a payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=8a037a52-d21c-49d8-9f99-00893a45ad9a ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+Precompiling Flooty...
+  1 dependency successfully precompiled in 25 seconds. 137 already precompiled.
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+computer-use: bind entered id=c7030354-4389-4eeb-90f2-5e4d668cce5d payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=c7030354-4389-4eeb-90f2-5e4d668cce5d ch_type=nothing
+computer-use: bind entered id=087a510f-65b3-4607-992c-4206cd6391e2 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=087a510f-65b3-4607-992c-4206cd6391e2 ch_type=nothing
+computer-use: bind entered id=9d1115eb-63e4-4e2f-9002-0e25c5a11506 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=9d1115eb-63e4-4e2f-9002-0e25c5a11506 ch_type=nothing
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: Listening on: 127.0.0.1:0, thread id: 1
+[ Info: flootyWebUi: terminal bindings registered
+┌ Info: computer-use: listening
+│   host = "127.0.0.1"
+└   port = 54998
+┌ Info: flootyWebUi: terminal UI running
+│   url = "http://127.0.0.1:54996/index.html"
+│   width = 1280
+└   height = 860
+┌ Info: flootyWebUi: data channel
+└   port = 54997
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"3b2dd8bc-d606-496d-830e-e67096015ce4","name":"chat-50f3bf71-c307-47af-9938-a174d8155f13","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"3b2dd8bc-d606-496d-830e-e67096015ce4","name":"chat-50f3bf71-c307-47af-9938-a174d8155f13","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Info: computer-use: received
+│   id = "7748fa10-fce2-41d3-9ec7-a6c989dcc1c6"
+└   op = "evaluate"
+┌ Info: computer-use: result arrived
+└   id = "7748fa10-fce2-41d3-9ec7-a6c989dcc1c6"
+┌ Info: computer-use: received
+│   id = "8a037a52-d21c-49d8-9f99-00893a45ad9a"
+└   op = "evaluate"
+┌ Info: flootyWebUi: terminal created (session-backed)
+│   id = "a9a3e575-14f2-48f0-aa17-cb7bb5a319f6"
+└   pid = 34730
+┌ Info: computer-use: result arrived
+└   id = "8a037a52-d21c-49d8-9f99-00893a45ad9a"
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"3b2dd8bc-d606-496d-830e-e67096015ce4","name":"chat-50f3bf71-c307-47af-9938-a174d8155f13","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"","root_path":"","root_pinned":false,"folders":[],"summary":{"workspace_id":"3b2dd8bc-d606-496d-830e-e67096015ce4","name":"chat-50f3bf71-c307-47af-9938-a174d8155f13","folder_count":0,"readable":0,"writable":0,"executable":0,"locked":0,"attention_count":0}}
+┌ Info: computer-use: received
+│   id = "087a510f-65b3-4607-992c-4206cd6391e2"
+└   op = "evaluate"
+┌ Info: computer-use: received
+│   id = "9d1115eb-63e4-4e2f-9002-0e25c5a11506"
+└   op = "evaluate"
+┌ Info: computer-use: received
+│   id = "c7030354-4389-4eeb-90f2-5e4d668cce5d"
+└   op = "evaluate"
+[ Info: [ui-drop] refresh {"path":"/home/arhik","success":true}
+┌ Info: computer-use: result for unknown id
+└   id = "c7030354-4389-4eeb-90f2-5e4d668cce5d"
+┌ Info: computer-use: result for unknown id
+└   id = "087a510f-65b3-4607-992c-4206cd6391e2"
+[ Info: [ui-drop] refresh {"success":true,"workspace_id":"e932c5aa-d835-4be7-bb3f-c2932737321d","name":"chat-584a3cba-ec2f-4064-8700-bdddb67c0984","kind":"chat","layout":"chat","workspace_visible":false,"terminal":false,"root_folder_id":"416ac1ca-f316-460e-bd0d-042946f5a225","root_path":"/home/arhik","root_pinned":false,"folders":[{"id":"416ac1ca-f316-460e-bd0d-042946f5a225","name":"arhik","path":"/home/arhik","readonly":false,"permissions":["read","write","execute"],"locked":false,"can_read":true,"can_write":true,"can_execute":true,"file_count":45,"dir_count":67,"count_truncated":false,"attention":false,"attention_reason":"","attention_operation":"","root":true,"pinned":false}],"summary":{"workspace_id":"e932c5aa-d835-4be7-bb3f-c2932737321d","name":"chat-584a3cba-ec2f-4064-8700-bdddb67c0984","folder_count":1,"readable":1,"writable":1,"executable":1,"locked":0,"attention_count":0}}
+┌ Info: computer-use: result for unknown id
+└   id = "9d1115eb-63e4-4e2f-9002-0e25c5a11506"
+[ Info: Server on 127.0.0.1:0 closing

@@ -26,7 +26,23 @@ function check(name::String, ok::Bool; detail::String = "")
     ok || push!(failures, name)
 end
 
-before = Flooty.agentModelState()
+# Boot the embedded node (Hub as a child; the picker's lists are populated from it).
+if !isdefined(Main, :BEFORE_CORE_DONE)
+    try Flooty.ensureCoreNode!() catch err
+        println("ensureCoreNode! failed: ", err)
+    end
+    global BEFORE_CORE_DONE = true
+end
+if !isempty(get(ENV, "FLOOTY_BOOTSTRAP_PEERS", ""))
+    try Flooty.joinCoreNetwork(get(ENV, "FLOOTY_BOOTSTRAP_PEERS", "")) catch err
+        println("joinCoreNetwork failed: ", err)
+    end
+end
+for i in 1:60
+    global before = Flooty.agentModelState("")
+    !isempty(before.available) && !isempty(before.peer_models) && break
+    sleep(1.5)
+end
 println("endpoint models: ", join(before.available, ", "), "   in force: ", repr(before.current))
 if isempty(before.available)
     println("[MODEL-PROBE] {\"failed\":0,\"checks\":0,\"skipped\":\"endpoint lists no models\"}")
@@ -44,11 +60,15 @@ closeWv() = (try Webviews.close(wv) catch e; FlootyPTYLayer.requestStopEventLoop
 function stepRead()
     Webviews.eval!(wv, """
     (function () {
-      const sel = document.getElementById('modelSelect');
+      const btn = document.getElementById('modelPickerBtn');
+      const label = document.getElementById('modelPickerLabel');
+      btn.click();
+      const opts = [...document.querySelectorAll('#modelPickerList .mp-option')].map(o => o.dataset.value);
+      btn.click(); // close again
       return probeModelReport(JSON.stringify({
-        disabled: sel.disabled,
-        current: sel.value,
-        options: [...sel.options].map(o => o.value)
+        disabled: btn.disabled,
+        current: label.textContent,
+        options: opts
       }));
     })()
     """)
@@ -74,28 +94,49 @@ function stepCheck()
     println("switching to ", target)
     Webviews.eval!(wv, """
     (function () {
-      const sel = document.getElementById('modelSelect');
-      sel.value = "$(target)";
-      sel.dispatchEvent(new Event('change'));
+      const btn = document.getElementById('modelPickerBtn');
+      btn.click(); // open
+      const target = $(repr(target));
+      const opts = [...document.querySelectorAll('#modelPickerList .mp-option')];
+      const opt = opts.find(o => o.dataset.value === target);
+      if (!opt) { window.flootyDebug && window.flootyDebug('model picker probe: option not found: ' + target); return; }
+      opt.click();
     })()
     """)
     Webviews.set_timeout(() -> stepVerify(target), wv, 3.0)
 end
 
 function stepVerify(target::String)
-    now = Flooty.agentModelState()
-    check("choosing a model switches the agent config (actor)", now.current == target;
-          detail = "config says " * now.current)
-    cfg = Flooty.AGENT_CONFIG[]
-    check("choosing an actor leaves the monitor alone", cfg.monitorModel == before.monitor;
-          detail = "monitor says " * cfg.monitorModel)
-    Webviews.eval!(wv, """
+    # The picker is bound per tab; read THAT tab's state with its juliaId, not
+    # the process default.
+    L.Webviews.eval!(wv, """
     (function () {
-      const sel = document.getElementById('modelSelect');
-      return probeModelReport(JSON.stringify({ current: sel.value }));
+      var t = terminals[activeTerminalId];
+      if (!t) return probeModelReport(JSON.stringify({ juliaId: null }));
+      return probeModelReport(JSON.stringify({ juliaId: t.juliaId || '' }));
     })()
     """)
-    Webviews.set_timeout(() -> stepFinish(target), wv, 1.5)
+    check2 = function ()
+        payload = report[]
+        check("active terminal has a juliaId", !occursin("\"juliaId\":null", payload))
+        m = match(r"\"juliaId\":\"([^\"]+)\"", payload)
+        m === nothing || (juliaId[] = String(m.captures[1]))
+        now = Flooty.agentModelState(juliaId[])
+        check("choosing a model switches the tab's actor model", now.current == target;
+              detail = "config says " * now.current)
+        cfg = Flooty.AGENT_CONFIG[]
+        check("choosing an actor leaves the monitor alone", cfg.monitorModel == before.monitor;
+              detail = "monitor says " * cfg.monitorModel)
+        L.Webviews.eval!(wv, """
+        (function () {
+          const label = document.getElementById('modelPickerLabel');
+          return probeModelReport(JSON.stringify({ current: label.textContent }));
+        })()
+        """)
+        Webviews.set_timeout(() -> stepFinish(target), wv, 1.5)
+    end
+    juliaId = Ref("")
+    Webviews.set_timeout(check2, wv, 2.0)
 end
 
 function stepFinish(target::String)

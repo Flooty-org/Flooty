@@ -1,0 +1,38 @@
+computer-use: bind entered id=04d2dd9c-e95d-46cb-b317-eae2a4651364 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=04d2dd9c-e95d-46cb-b317-eae2a4651364 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=8680e8d5-97dd-4f81-9799-c16885cad775 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=8680e8d5-97dd-4f81-9799-c16885cad775 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+2026-12-04 02:53:12.972 julia[51450:16408368] NSSpellServer dataFromGeneratingCandidatesForSelectedRange timed out, index is 0
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+computer-use: bind entered id=9788efbe-23ab-4b76-955c-8c4352506b35 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=9788efbe-23ab-4b76-955c-8c4352506b35 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+** WARNING: connection is not using a post-quantum key exchange algorithm.
+** This session may be vulnerable to "store now, decrypt later" attacks.
+** The server may need to be upgraded. See https://openssh.com/pq.html
+2026-12-04 02:57:02.022 julia[51450:16410433] NSSpellServer dataFromGeneratingCandidatesForSelectedRange timed out, index is 0

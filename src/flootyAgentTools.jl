@@ -534,3 +534,37 @@ function agentInterject!(sess::ReplSession, reason::AbstractString = "";
     return (true, detail)
 end
 
+
+"""
+    agentWorkspaceEditorContext(sess) -> String
+
+Context the driver needs to reason about the code editor and workspace:
+which files are open as tabs (and which is active), and which folders are
+granted. Kept separate from the PTY snapshot so it can be refreshed cheaply.
+"""
+function agentWorkspaceEditorContext(sess = nothing)::String
+    parts = String[]
+    tabs = try
+        FlootyEditor.editor_tabs_snapshot()
+    catch err
+        @debug "editor tabs snapshot failed" exception = err
+        ""
+    end
+    isempty(tabs) || push!(parts, tabs)
+    ws = try
+        key = sess === nothing ? _workspaceKey(rootChatSession()) : _workspaceKey(sess)
+        infos = listWorkspaceFolderInfosPublic(key)
+        if isempty(infos)
+            "WORKSPACE: no granted folders"
+        else
+            "WORKSPACE FOLDERS (use workspaceRead/workspaceSearch with folder_id):\n" *
+            join(["  id=" * string(i.id) * " name=" * String(i.name) *
+                  " perms=" * join(String.(i.permissions), ",") for i in infos], "\n")
+        end
+    catch err
+        @debug "workspace context failed" exception = err
+        ""
+    end
+    isempty(ws) || push!(parts, ws)
+    isempty(parts) ? "" : join(parts, "\n") * "\n"
+end

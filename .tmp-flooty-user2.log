@@ -1,0 +1,19 @@
+computer-use: bind entered id=b10e85de-dbc2-411d-9857-e982d533d324 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=b10e85de-dbc2-411d-9857-e982d533d324 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+computer-use: bind entered id=e5b7bdd3-4fab-4dfa-83a5-ae1d027122a5 payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=e5b7bdd3-4fab-4dfa-83a5-ae1d027122a5 ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+computer-use: bind entered id=dfa4f234-a185-4a5d-b837-5f65afbc569b payload_type=JSON.Object{String, Any}
+computer-use: popped pending id=dfa4f234-a185-4a5d-b837-5f65afbc569b ch_type=Channel{Dict{String, Any}}
+computer-use: put! done
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out
+ssh: connect to host 169.0.0.2 port 22: Operation timed out

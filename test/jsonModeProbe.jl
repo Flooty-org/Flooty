@@ -1,7 +1,7 @@
 # jsonModeProbe.jl — action/monitor completions request JSON at the wire level.
 using Flooty
 import FlootyStreams
-using FlootyStreams: JSON3
+using JSON
 
 failures = String[]
 function check(name, ok, detail = "")
@@ -15,7 +15,7 @@ req = FlootyStreams.ChatRequest(
     stream = false,
     format = "json",
 )
-wire = JSON3.write(req)
+wire = JSON.json(req; omit_null = true)
 check("ChatRequest serializes Ollama's format=json", occursin("\"format\":\"json\"", wire), wire)
 println()
 if isempty(failures)

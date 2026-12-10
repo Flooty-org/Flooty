@@ -137,11 +137,41 @@ function ensureCoreNode!(; port::Integer=8081, hub_port::Integer=4434)
     end
 
     FlootyStreams.set_llamacpp_base_url!(coreBaseUrl())
+    reapOrphanSshTunnels!()
     Threads.@spawn try autostartRemoteCompute!() catch err; @debug "remote compute autostart failed" exception = err end
     return coreBaseUrl()
 end
 
 const REMOTE_CORE_PROXIES = Dict{String,String}()
+
+# Orphaned `ssh -f -N -L` tunnels detach to PPID 1 and survive app restarts
+# (each restart used to add ~3 more). Left unmanaged they exhaust the remote
+# sshd session limit, so every remote action (core ticket, workspace bridge,
+# cd) stalls — which looked like the whole UI hanging. Reap them once per run
+# before we create new tunnels. Only matches our own forward shapes.
+const SSH_TUNNEL_REAPED = Ref(false)
+function reapOrphanSshTunnels!()
+    SSH_TUNNEL_REAPED[] && return nothing
+    SSH_TUNNEL_REAPED[] = true
+    Sys.iswindows() && return nothing
+    rx = r"-L\s+127\.0\.0\.1:\d+:(?:localhost|127\.0\.0\.1):(?:8081|4434|11434)\b"
+    ps = Sys.isapple() ? `ps -eo pid=,command=` : `ps -eo pid=,args=`
+    try
+        for line in eachline(IOBuffer(read(ps, String)))
+            m = match(r"^\s*(\d+)\s+(.*)$", line)
+            m === nothing && continue
+            pid = String(m.captures[1]); cmd = String(m.captures[2])
+            occursin("ssh", cmd) || continue
+            occursin(" -f", cmd) && occursin(" -N", cmd) || continue
+            occursin(rx, cmd) || continue
+            try run(pipeline(`kill -KILL $pid`; stdout = devnull, stderr = devnull)) catch end
+            @debug "reaped orphan ssh tunnel" pid
+        end
+    catch err
+        @debug "ssh tunnel reap failed" exception = err
+    end
+    return nothing
+end
 
 function ensureRemoteCore!(remote::AbstractString)::Bool
     target = strip(String(remote))

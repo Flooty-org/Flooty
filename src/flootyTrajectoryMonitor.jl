@@ -259,7 +259,7 @@ function trajectoryLoop(m::TrajectoryMonitor)
                 m.inflight = true
                 (copy(m.events), m.reason)
             end
-            @async begin
+            Threads.@spawn begin
                 try
                     evaluateTrajectory!(m, snapshot, reason)
                 finally
@@ -338,7 +338,7 @@ function evaluateTrajectory!(m::TrajectoryMonitor, events::Vector{String},
         end
         pushAgentEventToWindow(wv, AgentInsightEvent(
             sid, prefix * insight; monitor = :trajectory))
-        if sess isa ChatSession || sess isa TerminalSession
+        if sess isa AbstractSession
             try
                 pushTraceToParent!(sess,
                     SessionTrace(sess.id, :trajectory, "insight", insight))

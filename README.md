@@ -38,18 +38,18 @@ Pkg.develop(path = "/path/to/Flooty")
 
 ### As an app (Julia ≥ 1.12)
 
-The package declares an app entry point (`[apps.flooty]`), so `Pkg.Apps`
+The package declares an app entry point (`[apps.flooty-workspace]`), so `Pkg.Apps`
 can install a launcher into `~/.julia/bin`:
 
 ```julia
 using Pkg
-Pkg.Apps.develop(path = "/path/to/Flooty")   # writes ~/.julia/bin/flooty
+Pkg.Apps.develop(path = "/path/to/Flooty-workspace-permissions")   # writes ~/.julia/bin/flooty-workspace
 ```
 
 ```sh
-flooty                                            # open the window (all options optional)
-flooty --help                                     # usage
-flooty "run the test suite and summarize the failures"
+flooty-workspace                                            # open the window (all options optional)
+flooty-workspace --help                                     # usage
+flooty-workspace "run the test suite and summarize the failures"
 ```
 
 Every option is optional: with no arguments the app simply launches, and the
@@ -104,6 +104,34 @@ records the FULL thinking once at the end of the turn, so the chat animates and
 the transcript stays one message. Non-streaming bodies fall back to the one-shot
 path automatically. Note: the configured `beam:cloud` emits its deltas in one
 burst, so the animation only shows with models that stream.
+
+## Typst sessions
+
+A Typst tab is a compound session: a CodeMirror editor plus the PDF viewer of the
+same project, side by side. It is a first-class agent surface like the terminal,
+with the same common-visibility contract: **the agent sees exactly what the user
+sees.** Each turn carries an `EDITOR VIEW` block — file, language, caret, dirty
+flag, the compiler's `diagnostics=` (severity and line), and the document itself
+(no budget by default; over 60 KB the tail is kept, cut at a line boundary,
+exactly like `outputTail` with an explicit budget on the terminal side).
+
+The tab's chat rail routes to its own agent (`typstTurnFor!`), which drives the
+editor rather than a shell:
+
+```json
+{"action":"setDocument","content":"<entire new document>"}   replace all text
+{"action":"save"}                                                persist + compile + refresh PDF
+{"action":"gotoLine","line":12}                                  move the user's caret
+{"action":"reply","text":"<answer>"}                             answer the user
+{"action":"done","summary":"<what happened>"}                     finish the task
+```
+
+Every `setDocument` is saved, compiled (`Typst_jll`) and the PDF pane is refreshed
+with the new bytes, so the user watches the document and the preview change live as
+the agent works, and the agent iterates on compiler diagnostics until
+`diagnostics=0`. `#import`/`#include` resolve relative to the project root. The
+agent view therefore mirrors the terminal's: what the user cannot see, neither can
+it — and what the agent does, the user sees immediately.
 
 ## Context window
 
@@ -162,6 +190,30 @@ Two more session types (root or child; both nest in the tab rail):
   `ssh <user@host>`; every child terminal (tab, split, or agent `newTerminal`)
   inherits the SSH command/target and starts its own login to that remote. The
   `TerminalSession` records `kind=:ssh` and the remote target.
+
+### Models on the SSH remote
+
+An SSH session registers its remote as model providers so the model picker can
+list and route to what the box actually runs. All SSH providers ride dedicated
+`ssh -L` tunnels on 127.0.0.1 (local port chosen dynamically); direct HTTP to
+the remote is never assumed — the remote may bind loopback only or firewall
+everything but port 22. If a tunnel can't be set up, the provider's baseUrl
+stays empty and completions fail loudly instead of silently hitting a local
+service on the same port.
+
+- `ssh:<remote>:<model>` — Ollama on the remote (`ssh remote ollama list`;
+  tunnel to 11434), streaming through Ollama's native `/api/chat`;
+- `sshhub:<remote>:<model>` — FlootyHub on the remote (`flootyhub list`;
+  tunnel to 4434);
+- `sshlama:<remote>:<model>` — a plain llama.cpp server on the remote (tunnel
+  to its loopback port, auto-detected via `ss -tlnp`/`lsof` for listeners
+  whose process mentions `llama`; else set `FLOOTY_SSH_LLAMACPP_PORT`). Models
+  are read from the tunnelled `/v1/models`.
+
+Picking an `sshlama:` model in the tab routes the standing agent to that
+remote llama.cpp server. GGUF Jinja templates that reject mid-conversation
+`system` messages are supported: the loop's harness notes and monitor notes
+are sent as `user` turns.
 
 ## The session tree
 

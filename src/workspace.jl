@@ -18,8 +18,6 @@ end
 const WORKSPACE_ROOTS = Dict{String,WorkspaceRootState}()
 const WORKSPACE_ROOTS_LOCK = ReentrantLock()
 
-const REMOTE_TREE_CACHE = Dict{String,Any}()
-const REMOTE_TREE_LOCK = ReentrantLock()
 
 function _workspaceRoot(key::AbstractString)
     return lock(WORKSPACE_ROOTS_LOCK) do

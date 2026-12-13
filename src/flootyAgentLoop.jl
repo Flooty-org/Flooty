@@ -811,6 +811,20 @@ function streamThinking!(ctx::LoopContext, chunk::AbstractString)
     return nothing
 end
 
+"""
+    beginThinkingCall!(ctx)
+
+Start a fresh reasoning stream for a new model call. Without this,
+`thinkingAll` carries every prior call's reasoning into the next call's
+cumulative deltas, so the UI bubble for turn N shows turns 1..N concatenated.
+"""
+function beginThinkingCall!(ctx::LoopContext)
+    ctx.thinkingPending = ""
+    ctx.thinkingAll = ""
+    ctx.streamedThinking = false
+    return nothing
+end
+
 function flushThinking!(ctx::LoopContext)
     isempty(ctx.thinkingPending) && return 0
     n = length(ctx.thinkingPending)
@@ -1785,6 +1799,7 @@ function encodeActionFromThinking(ctx, thinking::AbstractString)::Union{Nothing,
     ]
     out = try
         withModelProgress(ctx, "encoding action") do
+            beginThinkingCall!(ctx)
             _offthread(() -> ctx.completeFn(ask))
         end
     catch err
@@ -1902,6 +1917,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                  "what you learned, the concrete implementation plan, and the " *
                  "first file/edit that should happen next. Plain prose."
         try
+            beginThinkingCall!(ctx)
             reply = _offthread(() -> ctx.completeFn(vcat(ctx.messages,
                                         [OllamaMessage(role = "system", content = prompt)])))
             text = strip(stripThinking(reply))
@@ -2142,6 +2158,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
             reasoningRetried = false
             reply = try
                 out = withModelProgress(ctx, "waiting for the model") do
+                    beginThinkingCall!(ctx)
                     _offthread(() -> ctx.completeFn(ctx.messages))
                 end
                 flushThinking!(ctx)
@@ -2165,6 +2182,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                     snapIdx -= seededCount
                     try
                         out2 = withModelProgress(ctx, "waiting for the model (retry)") do
+                            beginThinkingCall!(ctx)
                             _offthread(() -> ctx.completeFn(ctx.messages))
                         end
                         flushThinking!(ctx)

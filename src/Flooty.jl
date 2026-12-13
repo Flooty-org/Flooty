@@ -192,7 +192,10 @@ function __init__()
         script = "window.flootySetThroughput && window.flootySetThroughput(" *
                  string(round(Int, clamp(t.prefill, 0, 10000))) * ", " *
                  string(round(Int, clamp(t.decode, 0, 10000))) * ", " *
-                 string(round(Int, t.tokens)) * ");"
+                 string(round(Int, t.tokens)) * ", " *
+                 JSON.json(String(t.phase)) * ", " *
+                 string(round(t.elapsed; digits = 1)) * ", " *
+                 string(round(Int, t.prompt_tokens)) * ");"
         try
             FlootyPTYLayer.Webviews.dispatch(wv) do
                 try FlootyPTYLayer.Webviews.eval!(wv, script) catch end

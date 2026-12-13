@@ -1388,16 +1388,10 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
         isempty(chunk) && return nothing
         gen_chars[] += length(chunk)
         now = time()
-        first_at[] === nothing && (first_at[] = now)
+        first_token = first_at[] === nothing
+        first_token && (first_at[] = now)
         if now - last_report[] >= 0.5
-            hook = THROUGHPUT_HOOK[]
-            if hook !== nothing
-                gen_tok = gen_chars[] / 4.0
-                prefill = prompt_tok / max(0.001, first_at[] - t0)
-                decode = gen_tok / max(0.001, now - first_at[])
-                try hook((prefill = prefill, decode = decode, tokens = gen_tok))
-                catch err; @debug "throughput hook failed" exception = err end
-            end
+            emitThroughput(:decode)
             last_report[] = now
         end
         return nothing
@@ -1408,6 +1402,32 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     wrapped_on_thinking = onThinking === nothing ?
         (chunk -> reportThroughput(chunk)) :
         (chunk -> begin reportThroughput(chunk); onThinking(chunk); end)
+    # Unified throughput report (prefill + decode). Prefill has no processed-
+    # token counter on this path, so it reports elapsed + total prompt tokens;
+    # the UI shows that as an indeterminate (pulsing) dial until the first token.
+    gen_done = Ref(false)
+    function emitThroughput(phase::Symbol)
+        hook = THROUGHPUT_HOOK[]
+        hook === nothing && return nothing
+        now = time()
+        gen_tok = gen_chars[] / 4.0
+        prefill = first_at[] === nothing ? 0.0 : prompt_tok / max(0.001, first_at[] - t0)
+        decode = first_at[] === nothing ? 0.0 : gen_tok / max(0.001, now - first_at[])
+        try
+            hook((phase = phase, prefill = prefill, decode = decode, tokens = gen_tok,
+                  elapsed = now - t0, prompt_tokens = prompt_tok))
+        catch err
+            @debug "throughput hook failed" exception = err
+        end
+        return nothing
+    end
+    prefill_ticker = @async begin
+        while !gen_done[]
+            sleep(0.4)
+            gen_done[] && break
+            first_at[] === nothing && emitThroughput(:prefill)
+        end
+    end
     finish_thinking() = begin
         if !thinking_done[] && onThinkingDone !== nothing
             thinking_done[] = true
@@ -1458,6 +1478,8 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             end
         end
         full = _appendToolCallAction(full, toolCalls)
+        gen_done[] = true
+        emitThroughput(:decode)
         return withReasoning(full, thinking)
     end
     isempty(strip(baseUrl)) && error(
@@ -1574,20 +1596,14 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     end
     full = String(take!(content))
     think = String(take!(reasoning))
+    gen_done[] = true
     if !saw_sse
         return chatCompletion(baseUrl, model, messages; temperature = temperature,
                               apiKey = apiKey, timeoutS = timeoutS,
                               reasoningField = reasoningField,
                               maxTokens = maxTokens, jsonMode = jsonMode)
     end
-    hook = THROUGHPUT_HOOK[]
-    if hook !== nothing && first_at[] !== nothing
-        gen_tok = gen_chars[] / 4.0
-        now = time()
-        try hook((prefill = prompt_tok / max(0.001, first_at[] - t0),
-                  decode = gen_tok / max(0.001, now - first_at[]),
-                  tokens = gen_tok)) catch err; @debug "throughput final hook failed" exception = err end
-    end
+    emitThroughput(:decode)
     full = _appendToolCallAction(full, _sseCallsFromAcc(toolAcc))
     return withReasoning(full, think)
 end

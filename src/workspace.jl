@@ -40,6 +40,9 @@ function _validWorkspacePath(path::AbstractString)::Bool
     p = String(path)
     isempty(p) && return false
     occursin(r"[\x00-\x1f\x7f]", p) && return false
+    # Shell metacharacters can never appear in a path produced by the command
+    # checker; if one shows up it came from a misparsed script (awk/etc.).
+    occursin(r"[{};$&|<>`]", p) && return false
     try
         return isabspath(normpath(expanduser(p)))
     catch
@@ -51,6 +54,7 @@ function _validRemoteWorkspacePath(path::AbstractString)::Bool
     p = String(path)
     isempty(p) && return false
     occursin(r"[\x00-\x1f\x7f]", p) && return false
+    occursin(r"[{};$&|<>`]", p) && return false
     startswith(p, "/")
 end
 
@@ -175,12 +179,81 @@ end
 workspaceFor(sess) = ensureWorkspace!(_workspaceKey(sess))
 workspaceFor(key::AbstractString) = ensureWorkspace!(key)
 
+# Minimal POSIX shell-word lexer: respects single/double quotes and treats
+# `;`, `|`, `&`, `(`, `)`, `<`, `>` as separators. The previous regex splitter
+# broke inside quotes (e.g. awk programs), turning script text into bogus
+# "paths" that became scrambled attention folders.
 function _workspaceTokens(command::AbstractString)
+    s = String(command)
+    chars = collect(s)
     tokens = String[]
-    for m in eachmatch(r"\"([^\"]+)\"|'([^']+)'|[^\s]+", String(command))
-        value = m.captures[1] === nothing ? (m.captures[2] === nothing ? m.match : m.captures[2]) : m.captures[1]
-        push!(tokens, String(value))
+    cur = IOBuffer()
+    have = false
+    flush!() = begin
+        if have
+            push!(tokens, String(take!(cur)))
+            have = false
+        end
     end
+    i = 1
+    n = length(chars)
+    while i <= n
+        c = chars[i]
+        if c == '\''
+            have = true
+            i += 1
+            while i <= n && chars[i] != '\''
+                print(cur, chars[i])
+                i += 1
+            end
+            i += 1
+        elseif c == '"'
+            have = true
+            i += 1
+            while i <= n && chars[i] != '"'
+                if chars[i] == '\\' && i < n && chars[i + 1] in ('"', '\\', '$', '`', '\n')
+                    i += 1
+                    chars[i] == '\n' || print(cur, chars[i])
+                    i += 1
+                else
+                    print(cur, chars[i])
+                    i += 1
+                end
+            end
+            i += 1
+        elseif c == '\\'
+            have = true
+            if i < n
+                i += 1
+                chars[i] == '\n' || print(cur, chars[i])
+                i += 1
+            else
+                i += 1
+            end
+        elseif c in (' ', '\t', '\n', '\r')
+            flush!()
+            i += 1
+        elseif c in (';', '|', '&', '(', ')', '<', '>')
+            flush!()
+            # keep the operator as its own token when it is meaningful (`>`, `>>`)
+            if c in ('<', '>')
+                if i < n && chars[i + 1] == c
+                    push!(tokens, string(c, c))
+                    i += 2
+                else
+                    push!(tokens, string(c))
+                    i += 1
+                end
+            else
+                i += 1
+            end
+        else
+            have = true
+            print(cur, c)
+            i += 1
+        end
+    end
+    flush!()
     filters = String[]
     for token in tokens
         if startswith(token, "--") && occursin('=', token)
@@ -193,11 +266,21 @@ function _workspaceTokens(command::AbstractString)
 end
 
 function _looksLikePath(token::AbstractString)::Bool
-    isempty(token) && return false
-    startswith(token, "http://") && return false
-    startswith(token, "https://") && return false
-    token == "--" && return false
-    occursin('/', token) || startswith(token, "~") || startswith(token, ".") || occursin(r"\.[A-Za-z0-9_-]{1,10}$", token)
+    t = strip(String(token))
+    isempty(t) && return false
+    startswith(t, "http://") && return false
+    startswith(t, "https://") && return false
+    t == "--" && return false
+    # Shell metacharacters / whitespace mean this is a program (awk script,
+    # regex, substitution), never a filesystem path. A leading `~` is the
+    # only tolerated special.
+    if occursin(r"[ \t\r\n{}$`\"'\\|&;<>()\[\]*?^!#]", t)
+        return false
+    end
+    if occursin('~', t) && !startswith(t, "~")
+        return false
+    end
+    occursin('/', t) || startswith(t, "~") || startswith(t, ".") || occursin(r"\.[A-Za-z0-9_-]{1,10}$", t)
 end
 
 """

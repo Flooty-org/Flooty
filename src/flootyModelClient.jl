@@ -1807,6 +1807,9 @@ makeCompleteFn(cfg::AgentModelConfig, model::AbstractString;
                     string(typeof(err))
                 end
                 e0 = err isa TaskFailedException ? err.task.exception : err
+                if e0 isa Base.CancellationRequest
+                    rethrow()
+                end
                 transient = e0 isa HTTP.ConnectError ||
                             (e0 isa Base.IOError && occursin("refused", e0.msg))
                 transient ||

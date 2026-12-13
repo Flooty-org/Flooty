@@ -1949,11 +1949,21 @@ Schema:
 {"action":"send","code":"<one shell command>"}
 {"action":"type","keys":"<raw keys>"}
 {"action":"wait","seconds":2}
+{"action":"workspaceList"}                          list folder ids + permissions
+{"action":"workspaceRead","folder_id":"<uuid>","path":"<relative-or-absolute-inside-folder>"}
+{"action":"workspaceWrite","folder_id":"<uuid>","path":"<relative-or-absolute-inside-folder>","content":"<text>"}
+{"action":"workspaceSearch","query":"<substring>","folder_id":"<uuid-optional>"}
+{"action":"openFile","folder_id":"<uuid-optional>","path":"<relative-or-absolute>"}   open a file in the editor so the user can SEE it (path resolves across ALL workspace folders; bare filenames are searched everywhere)
+{"action":"switchEditorTab","path":"<path from EDITOR TABS>"}   activate an already-open editor tab
+{"action":"feedback","title":"<t>","body":"<b>","kind":"info|warn|interrupt"}
+{"action":"interrupt","reason":"<why>"}   stop the agent's own runaway command (agent-owned runs only)
+{"action":"compact"}
 {"action":"done","summary":"<result>"}
 Use the task and the CURRENT terminal snapshot; do not invent output. If the
-reasoning asks to inspect a file, prefer a bounded command. If a pager is open,
-use type keys (space/b/q), not send. Escape JSON strings correctly; keep the
-command short.
+reasoning asks to inspect a file, prefer a bounded command — but if it asks to
+OPEN or SHOW a file in the editor, emit openFile (not a terminal read). If a
+pager is open, use type keys (space/b/q), not send. Escape JSON strings
+correctly; keep the command short.
 """
 
 "Turn reasoning-only output into one JSON action via a SHORT encoder prompt."

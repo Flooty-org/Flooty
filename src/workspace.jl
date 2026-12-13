@@ -1265,6 +1265,22 @@ function readWorkspaceFileAnyFolder(key::AbstractString, filePath::AbstractStrin
         f === nothing && continue
         any(o -> o === f, ordered) || push!(ordered, f)
     end
+    if isempty(ordered)
+        # A fresh chat-only workspace has no granted folders yet; fall back to
+        # folders registered on ANY workspace in this app (still permission-
+        # checked per folder below).
+        seen = Set{String}()
+        lock(WORKSPACE_STATE_LOCK) do
+            for other in values(WORKSPACES)
+                for f in values(other.folders)
+                    p = String(f.path)
+                    p in seen && continue
+                    push!(seen, p)
+                    push!(ordered, f)
+                end
+            end
+        end
+    end
     # 1) Exact joins, preferred folder first.
     for folder in ordered
         hasFolderPermission(folder, :read) || continue

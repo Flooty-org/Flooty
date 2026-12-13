@@ -86,6 +86,7 @@ end
 function startTrajectoryMonitor!(sess;
                                  completeFn::Union{Nothing,Function} = nothing,
                                  cfg::TrajectoryConfig = TrajectoryConfig())::Bool
+    monitorsEnabled() || return false
     m = trajectoryMonitorFor(sess)
     m.completeFn = completeFn === nothing ? m.completeFn : completeFn
     m.cfg = cfg

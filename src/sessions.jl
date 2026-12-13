@@ -589,6 +589,7 @@ page-reported draft; a settled draft is the episode that reaches the model.
 """
 function startChatMonitor!(session_id::AbstractString;
                            note_key = nothing, wv = nothing)::Bool
+    monitorsEnabled() || return false
     m = chatMonitorFor(session_id)
     note_key === nothing || (m.note_key = note_key)
     m.stop = false

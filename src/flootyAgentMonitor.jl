@@ -38,6 +38,69 @@ const MONITOR_NOTES_LOCK = ReentrantLock()
 const AGENT_BRIEF = IdDict{Any,String}()
 const AGENT_BRIEF_LOCK = ReentrantLock()
 
+# ---- monitor on/off (cost control) ------------------------------------------
+# Monitors spend model calls continuously (trajectory evaluates on driver
+# activity batches, chat evaluates on settled drafts). Driver-only mode stops
+# both watcher loops; the driver agent itself is unaffected. The UI choice is
+# persisted to ~/.flooty/monitors.json; FLOOTY_MONITORS=off at boot also works.
+function _monitorsBootEnabled()::Bool
+    try
+        p = joinpath(homedir(), ".flooty", "monitors.json")
+        if isfile(p)
+            obj = JSON.parse(read(p, String))
+            obj isa AbstractDict && haskey(obj, "enabled") && return obj["enabled"] === true
+        end
+    catch
+    end
+    v = lowercase(strip(get(ENV, "FLOOTY_MONITORS", "")))
+    return !(v in ("off", "0", "no", "false"))
+end
+
+const MONITORS_ENABLED = Ref(_monitorsBootEnabled())
+
+monitorsEnabled()::Bool = MONITORS_ENABLED[]
+
+function _persistMonitorsEnabled!(on::Bool)
+    try
+        dir = joinpath(homedir(), ".flooty")
+        isdir(dir) || mkpath(dir)
+        write(joinpath(dir, "monitors.json"), JSON.json(Dict("enabled" => on)))
+    catch err
+        @debug "persist monitors pref failed" exception = err
+    end
+    return nothing
+end
+
+"""
+    setMonitorsEnabled!(on) -> Bool
+
+Global monitor switch (models-panel toggle). Off: every running trajectory /
+chat watcher is flagged to stop and `start*Monitor!` calls become no-ops, so
+only the driver spends tokens. On: watchers re-attach at their next start
+site (next turn / next run). Persisted across restarts.
+"""
+function setMonitorsEnabled!(on::Bool)
+    MONITORS_ENABLED[] = on
+    _persistMonitorsEnabled!(on)
+    if !on
+        try
+            for m in collect(values(TRAJECTORY_MONITORS))
+                m.stop = true
+            end
+        catch err
+            @debug "stop trajectory monitors failed" exception = err
+        end
+        try
+            for m in collect(values(CHAT_MONITORS))
+                m.stop = true
+            end
+        catch err
+            @debug "stop chat monitors failed" exception = err
+        end
+    end
+    return on
+end
+
 "Durably note an insight so the AGENT sees it on its next turn.
 `source` names the INTERFACE monitor (chat or terminal) that produced it."
 function pushMonitorNote!(sess, text::AbstractString; source::Symbol = :chat)

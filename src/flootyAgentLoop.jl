@@ -204,10 +204,37 @@ the chat as prose.
 """
 function _extractFunctionCallAction(text::AbstractString)
     s = String(text)
-    m = match(Regex("<function\\s*=\\s*([A-Za-z_][A-Za-z0-9_]*)>(.*?)</function\\s*>", "s"), s)
+    # Head may be a bare name (`<function=workspaceSearch>`) or a whole JSON
+    # action object (`<function={"action":"workspaceSearch",...}>` — observed
+    # live, with junk params after it). Close tag optional (truncated calls).
+    headRe = "<function\\s*=\\s*([A-Za-z_][A-Za-z0-9_]*|\\{(?:[^{}]|\\{[^{}]*\\})*\\})\\s*>"
+    m = match(Regex(headRe * "(.*?)</function\\s*>", "s"), s)
+    if m === nothing
+        m = match(Regex(headRe * "(.*)\\z", "s"), s)
+    end
     m === nothing && return nothing
-    dict = Dict{String,Any}("action" => String(m.captures[1]))
+    dict = Dict{String,Any}()
+    head = strip(String(m.captures[1]))
+    if startswith(head, "{")
+        obj = try JSON.parse(head) catch; nothing end
+        obj isa AbstractDict || return nothing
+        for (k, v) in obj
+            dict[String(k)] = v
+        end
+    else
+        dict["action"] = head
+    end
     body = String(m.captures[2])
+    # JSON body params: <function=name>{"query":"x"}</function>
+    b = strip(body)
+    if startswith(b, "{")
+        obj = try JSON.parse(b) catch; nothing end
+        if obj isa AbstractDict
+            for (k, v) in obj
+                dict[String(k)] = v
+            end
+        end
+    end
     for (k, v) in providerParameters(body)
         dict[k] = v
     end
@@ -229,6 +256,7 @@ function _extractFunctionCallAction(text::AbstractString)
         n = tryparse(Float64, v)
         n !== nothing && (dict["seconds"] = n)
     end
+    haskey(dict, "action") || return nothing
     return JSON.parse(JSON.json(dict))
 end
 

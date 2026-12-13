@@ -566,5 +566,14 @@ function agentWorkspaceEditorContext(sess = nothing)::String
         ""
     end
     isempty(ws) || push!(parts, ws)
+    # Review comments on workspace files, refreshed every turn (the run-start
+    # injection goes stale as soon as the user comments on a newly opened tab).
+    comments = try
+        workspaceReviewCommentsForSession(sess === nothing ? rootChatSession() : sess)
+    catch err
+        @debug "review comments snapshot failed" exception = err
+        ""
+    end
+    isempty(comments) || push!(parts, comments)
     isempty(parts) ? "" : join(parts, "\n") * "\n"
 end

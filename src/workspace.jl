@@ -324,6 +324,11 @@ function workspaceCommandPermitted(command::AbstractString, sess)
     for token in tokens
         _looksLikePath(token) || continue
         t = String(token)
+        # Device files are not workspace files: `2>/dev/null` and friends must
+        # never trip the permission gate.
+        t in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/zero",
+              "/dev/full", "/dev/tty") && continue
+        startswith(t, "/dev/fd/") && continue
         if !isempty(remote)
             if startswith(t, "~")
                 home = try

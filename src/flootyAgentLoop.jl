@@ -790,6 +790,7 @@ Base.@kwdef mutable struct LoopContext
     # cleanly instead of falling through to a recovery probe.
     cancelSrc::Union{Nothing,Base.CancellationTokenSource} = nothing
     interrupted::Bool = false
+    cancelTimedOut::Bool = false
     # Monitor observations arriving while a send/model is in flight. They are
     # injected as notes immediately before the NEXT model call, after the
     # snapshot, so they are the last context the driver reads — without
@@ -883,9 +884,25 @@ streaming transports observe the token: HTTP closers close the socket (the
 Hub then aborts generation), and `streamCompletion`'s consumer watcher closes
 the channel for paths without one.
 """
-function withDriverCancel(ctx::LoopContext, f::Function)
+function withDriverCancel(ctx::LoopContext, f::Function; timeoutS::Float64 = 0.0)
     src = Base.CancellationTokenSource()
     ctx.cancelSrc = src
+    ctx.cancelTimedOut = false
+    if timeoutS > 0
+        # Bounded calls (action encoder): a silent/stalled generation must not
+        # wedge the loop — cancel ourselves after the deadline. Identity check
+        # so a late timer can never cancel a later call's token. A timeout is
+        # NOT a user interrupt: `cancelTimedOut` lets catchers fall through to
+        # recovery (probe) instead of ending the run.
+        @async begin
+            sleep(timeoutS)
+            if ctx.cancelSrc === src
+                ctx.cancelTimedOut = true
+                Base.cancel!(src)
+            end
+            return nothing
+        end
+    end
     try
         return Base.ScopedValues.with(Base.CANCEL_TOKEN => Base.CancellationToken(src)) do
             f()
@@ -1892,10 +1909,12 @@ function encodeActionFromThinking(ctx, thinking::AbstractString)::Union{Nothing,
     out = try
         withModelProgress(ctx, "encoding action") do
             beginThinkingCall!(ctx)
-            _offthread(() -> withDriverCancel(ctx, () -> ctx.completeFn(ask)))
+            _offthread(() -> withDriverCancel(ctx, () -> ctx.completeFn(ask); timeoutS = 60.0))
         end
     catch err
-        err isa Base.CancellationRequest && (ctx.interrupted = true)
+        if err isa Base.CancellationRequest && !ctx.cancelTimedOut
+            ctx.interrupted = true
+        end
         @debug "action encoder failed" exception = err
         return nothing
     end

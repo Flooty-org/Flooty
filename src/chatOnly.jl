@@ -27,6 +27,8 @@ To open a workspace file in the editor (so the user can see it), reply with
 exactly one JSON object:
 {"action":"openFile","path":"<path relative to any workspace folder, or a bare filename>"}
 The path is resolved across every workspace folder; a bare filename is searched everywhere.
+To switch to an already-open editor tab, reply with exactly one JSON object:
+{"action":"switchTab","path":"<tab path or bare filename>","line":<optional 1-based>}
 Do not describe terminal work instead of opening a terminal.
 """
 
@@ -56,6 +58,41 @@ function chatOpenFileReply(sess, parsed)
         return prefix * "Found the file but could not open the editor: " *
                sprint(showerror, err)
     end
+end
+
+"""
+    chatSwitchTabReply(sess, parsed, wv) -> String
+
+Activate an already-open editor tab by path or bare filename (the JS
+`switchTab` falls back to basename/suffix matches). Optionally jumps the
+caret to `parsed.line` in the newly active document.
+"""
+function chatSwitchTabReply(sess, parsed, wv)
+    base = strip(parsed.text)
+    prefix = isempty(base) ? "" : base * "\n\n"
+    target = String(parsed.path)
+    snap = try FlootyEditor.editor_tabs_snapshot() catch; "" end
+    known = occursin(basename(target), snap)
+    switched = try
+        switchEditorTabInWindow(target)
+    catch err
+        @debug "chat switchTab failed" exception = err
+        false
+    end
+    if switched && Int(parsed.line) > 0
+        try
+            pushEditorCaretToWindow(wv, Int(parsed.line))
+        catch err
+            @debug "chat switchTab caret failed" exception = err
+        end
+    end
+    if switched && known
+        return prefix * "Switched to the `" * basename(target) * "` tab."
+    elseif switched
+        return prefix * "No open editor tab matches `" * first(target, 120) *
+               "` — open it first (openFile)."
+    end
+    return prefix * "Could not switch editor tabs (no editor window is open)."
 end
 
 """
@@ -116,6 +153,19 @@ function parseChatReply(reply::AbstractString)
                         text = String(getstr(act, "reply", "")),
                         task = "",
                         name = name)
+            end
+        end
+        if kind in ("switchtab", "switch_tab", "activatetab")
+            p = String(getstr(act, "path", getstr(act, "file", "")))
+            if !isempty(strip(p)) && !_placeholderActionValue(p)
+                n = try Int(get(act, :line, get(act, "line", 0))) catch; 0 end
+                return (kind = :switch_tab,
+                        text = String(getstr(act, "reply", "")),
+                        task = "",
+                        name = "",
+                        path = p,
+                        folder_id = "",
+                        line = n)
             end
         end
         if kind in ("openfile", "open")
@@ -361,6 +411,8 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
             elseif parsed.kind === :chat_session
                 child = launchChildChat!(sess.id; name = parsed.name)
                 shown = "Opened a new chat (" * first(child.id, 8) * ")."
+            elseif parsed.kind === :switch_tab
+                shown = chatSwitchTabReply(sess, parsed, wv)
             elseif parsed.kind === :open_file
                 shown = chatOpenFileReply(sess, parsed)
             else

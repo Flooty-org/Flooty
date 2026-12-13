@@ -1507,6 +1507,11 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             end
             rethrow()
         end
+        # A watcher-closed channel ends the for-loop NORMALLY (no exception):
+        # discard the partial reply whenever the token actually fired.
+        if cxl[]
+            throw(Base.CancellationRequest())
+        end
             finish_thinking()
         full = String(take!(out))
         thinking = String(take!(thinkBuf))
@@ -1576,8 +1581,11 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                 end
                 resp.done && break
             end
+            if cxlNative[]
+                throw(Base.CancellationRequest())
+            end
             return withReasoning(String(take!(nativeContent)),
-                                 String(take!(nativeThink)))
+                                  String(take!(nativeThink)))
         catch err
             if err isa Base.CancellationRequest || cxlNative[]
                 throw(Base.CancellationRequest())
@@ -1661,6 +1669,9 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     finally
         finished[] = true
         try close(ioRef[]) catch end
+    end
+    if cxlSse[]
+        throw(Base.CancellationRequest())
     end
     full = String(take!(content))
     think = String(take!(reasoning))

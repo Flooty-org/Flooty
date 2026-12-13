@@ -118,7 +118,7 @@ function parseChatReply(reply::AbstractString)
                         name = name)
             end
         end
-        if kind in ("openFile", "open")
+        if kind in ("openfile", "open")
             p = String(getstr(act, "path", ""))
             if !isempty(strip(p)) && !_placeholderActionValue(p)
                 return (kind = :open_file,

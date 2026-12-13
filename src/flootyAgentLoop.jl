@@ -784,6 +784,12 @@ Base.@kwdef mutable struct LoopContext
     thinkingFlushedAt::Float64 = 0.0
     thinkingAll::String = ""
     streamedThinking::Bool = false
+    # ESC interrupt: cancellation source of the in-flight DRIVER model call
+    # (nothing while the loop is between calls). `interrupted` latches when a
+    # call is cancelled so follow-up calls (action encoder) can end the run
+    # cleanly instead of falling through to a recovery probe.
+    cancelSrc::Union{Nothing,Base.CancellationTokenSource} = nothing
+    interrupted::Bool = false
     # Monitor observations arriving while a send/model is in flight. They are
     # injected as notes immediately before the NEXT model call, after the
     # snapshot, so they are the last context the driver reads — without
@@ -823,6 +829,95 @@ function beginThinkingCall!(ctx::LoopContext)
     ctx.thinkingAll = ""
     ctx.streamedThinking = false
     return nothing
+end
+
+# ─── ESC interrupt (driver only) ─────────────────────────────────────────────
+# Live driver contexts by session, so the chat UI's Escape key can cancel the
+# in-flight model call. Only calls wrapped in `withDriverCancel` (the driver's
+# own completion calls in `runAgentLoop!`) are cancellable — monitor and
+# chat-only calls never register here and are unaffected.
+const DRIVER_CONTEXTS = IdDict{Any,LoopContext}()
+const DRIVER_CONTEXTS_LOCK = ReentrantLock()
+
+function registerDriverContext!(ctx::LoopContext)
+    lock(DRIVER_CONTEXTS_LOCK) do
+        DRIVER_CONTEXTS[ctx.sess] = ctx
+    end
+    return nothing
+end
+
+function deregisterDriverContext!(ctx::LoopContext)
+    lock(DRIVER_CONTEXTS_LOCK) do
+        if get(DRIVER_CONTEXTS, ctx.sess, nothing) === ctx
+            delete!(DRIVER_CONTEXTS, ctx.sess)
+        end
+    end
+    return nothing
+end
+
+function driverContextForSessionId(sid::AbstractString)
+    isempty(sid) && return nothing
+    return lock(DRIVER_CONTEXTS_LOCK) do
+        found = nothing
+        for ctx in values(DRIVER_CONTEXTS)
+            ok = try
+                sessionIdFor(ctx.sess) == sid
+            catch
+                false
+            end
+            if ok
+                found = ctx
+                break
+            end
+        end
+        found
+    end
+end
+
+"""
+    withDriverCancel(ctx, f)
+
+Run `f` (a driver completion call) under a fresh cancellation token recorded
+on `ctx`, so `interruptDriverForSessionId` can abort it mid-stream. The
+streaming transports observe the token: HTTP closers close the socket (the
+Hub then aborts generation), and `streamCompletion`'s consumer watcher closes
+the channel for paths without one.
+"""
+function withDriverCancel(ctx::LoopContext, f::Function)
+    src = Base.CancellationTokenSource()
+    ctx.cancelSrc = src
+    try
+        return Base.ScopedValues.with(Base.CANCEL_TOKEN => Base.CancellationToken(src)) do
+            f()
+        end
+    finally
+        ctx.cancelSrc === src && (ctx.cancelSrc = nothing)
+    end
+end
+
+"""
+    interruptDriverForSessionId(sid) -> (; found, interrupted, paused)
+
+Escape key in the chat: cancel the in-flight DRIVER model call for this
+session. When no call is in flight, hand the REPL to the user instead — the
+same takeover as switching from Agent to User, which the loop observes at the
+next turn boundary and pauses on.
+"""
+function interruptDriverForSessionId(sid::AbstractString)
+    ctx = driverContextForSessionId(sid)
+    ctx === nothing && return (found = false, interrupted = false, paused = false)
+    src = ctx.cancelSrc
+    if src !== nothing
+        Base.cancel!(src)
+        return (found = true, interrupted = true, paused = false)
+    end
+    try
+        tagOut(ctx.sess.control)
+        return (found = true, interrupted = false, paused = true)
+    catch err
+        @debug "interruptDriver: tagOut failed" exception = err
+        return (found = true, interrupted = false, paused = false)
+    end
 end
 
 function flushThinking!(ctx::LoopContext)
@@ -1800,9 +1895,10 @@ function encodeActionFromThinking(ctx, thinking::AbstractString)::Union{Nothing,
     out = try
         withModelProgress(ctx, "encoding action") do
             beginThinkingCall!(ctx)
-            _offthread(() -> ctx.completeFn(ask))
+            _offthread(() -> withDriverCancel(ctx, () -> ctx.completeFn(ask)))
         end
     catch err
+        err isa Base.CancellationRequest && (ctx.interrupted = true)
         @debug "action encoder failed" exception = err
         return nothing
     end
@@ -1885,6 +1981,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                                              activeTerminalUiWebview(),
                                              AgentProgressEvent(sessionIdFor(ctx.sess), String(s))))
     end
+    registerDriverContext!(ctx)
     # VISIBILITY: how much of the conversation this run was seeded with. Without
     # this line "the model forgot the last turn" is guesswork.
     setAgentBrief!(sess, "task: " * first(task, 240))
@@ -1918,8 +2015,8 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                  "first file/edit that should happen next. Plain prose."
         try
             beginThinkingCall!(ctx)
-            reply = _offthread(() -> ctx.completeFn(vcat(ctx.messages,
-                                        [OllamaMessage(role = "system", content = prompt)])))
+            reply = _offthread(() -> withDriverCancel(ctx, () -> ctx.completeFn(vcat(ctx.messages,
+                                        [OllamaMessage(role = "system", content = prompt)]))))
             text = strip(stripThinking(reply))
             # Thinking models often answer the final-report prompt with another
             # action object. Do not surface raw JSON as the report; fall back to
@@ -2159,11 +2256,18 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
             reply = try
                 out = withModelProgress(ctx, "waiting for the model") do
                     beginThinkingCall!(ctx)
-                    _offthread(() -> ctx.completeFn(ctx.messages))
+                    _offthread(() -> withDriverCancel(ctx, () -> ctx.completeFn(ctx.messages)))
                 end
                 flushThinking!(ctx)
                 out
             catch err
+                if err isa Base.CancellationRequest
+                    ctx.interrupted = true
+                    ctx.result.summary = "Interrupted by user (Esc) — driver stopped"
+                    loopSay(ctx, "[interrupt] model call cancelled by user (Esc)")
+                    flushThinking!(ctx)
+                    break
+                end
                 # A provider may refuse the SEEDED HISTORY it never produced (Beam
                 # rejects a tool message whose call it cannot resolve). That is not a
                 # reason to kill the run: drop the history once and try again.
@@ -2183,11 +2287,18 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                     try
                         out2 = withModelProgress(ctx, "waiting for the model (retry)") do
                             beginThinkingCall!(ctx)
-                            _offthread(() -> ctx.completeFn(ctx.messages))
+                            _offthread(() -> withDriverCancel(ctx, () -> ctx.completeFn(ctx.messages)))
                         end
                         flushThinking!(ctx)
                         out2
                     catch err2
+                        if err2 isa Base.CancellationRequest
+                            ctx.interrupted = true
+                            ctx.result.summary = "Interrupted by user (Esc) — driver stopped"
+                            loopSay(ctx, "[interrupt] model call cancelled by user (Esc)")
+                            flushThinking!(ctx)
+                            break
+                        end
                         loopSay(ctx, "[error] LLM call failed: " * sprint(showerror, err2))
                         ctx.onEvent(AgentFeedback(title = "Flooty Agent",
                                                   body = "LLM call failed: " *
@@ -2216,6 +2327,12 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                 reasoningRetried = true
                 loopSay(ctx, "[retry] reasoning-only reply — encoding the intended action")
                 retryReply = encodeActionFromThinking(ctx, thinking)
+                if ctx.interrupted
+                    ctx.result.summary = "Interrupted by user (Esc) — driver stopped"
+                    loopSay(ctx, "[interrupt] model call cancelled by user (Esc)")
+                    flushThinking!(ctx)
+                    break
+                end
                 if retryReply !== nothing
                     flushThinking!(ctx)
                     reply = retryReply
@@ -2445,6 +2562,7 @@ Repeating it can NEVER help — it produces no new output. Decide from the " *
             outcome === :break && break
         end
     finally
+        deregisterDriverContext!(ctx)
         clearAgentParseFailure!(sess)
         publishTerminalStatus!(sess, "idle")
         # Preserve the FULL message list for a warm follow-up. The bounded

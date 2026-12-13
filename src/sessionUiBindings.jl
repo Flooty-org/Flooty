@@ -61,6 +61,14 @@ function register_chat_ui_bindings!(bridge, ui)
         JSON.json(UiResult())
     end)
 
+    _web_bind_async!(bridge, "flootyInterruptDriver", function (args)
+        payload = _workspace_ui_args(args)
+        terminalSessionId = _workspace_ui_str(payload, :terminal_session_id,
+            _workspace_ui_str(payload, "terminal_session_id"))
+        sid = FlootyAbstract.ui_resolve_session_id(ui, terminalSessionId)
+        JSON.json(interruptDriverForSessionId(sid))
+    end)
+
     return bridge
 end
 

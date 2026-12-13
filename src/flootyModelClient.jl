@@ -1365,6 +1365,37 @@ function _offthread(f::Function)
     end
 end
 
+"""
+    _watchCancelClose!(ch, done::Ref{Bool}) -> Ref{Bool}
+
+If the current task runs under a cancellation token (the driver ESC interrupt
+wraps its calls in one), spawn a watcher that closes `ch` when the token
+fires, so a consumer blocked in `take!` during prefill silence wakes up
+instead of hanging until the first chunk. Returns a flag ref: true once the
+watcher fired (the consumer converts the resulting closed-channel error back
+into a `CancellationRequest`). Mirrors the closer task in
+`FlootyStreams`' HTTP streaming path.
+"""
+function _watchCancelClose!(ch, done::Ref{Bool})
+    fired = Ref(false)
+    token = Base.CANCEL_TOKEN[]
+    token === nothing && return fired
+    @async begin
+        try
+            Base.ScopedValues.with(Base.CANCEL_TOKEN => token) do
+                while !done[] && isopen(ch)
+                    sleep(0.05)
+                end
+            end
+        catch err
+            err isa Base.CancellationRequest || rethrow()
+            fired[] = true
+            try close(ch) catch end
+        end
+    end
+    return fired
+end
+
 function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                           messages::Vector{OllamaMessage};
                           temperature::Real = 0.2, apiKey::AbstractString = "",
@@ -1446,7 +1477,10 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
         out = IOBuffer()
         thinkBuf = IOBuffer()
         toolCalls = nothing
+        cxl = _watchCancelClose!(ch, gen_done)
+        try
         for resp in ch
+            Base.@cancel_check
             msg = resp.message
             # Stream the reasoning channel (OllamaMessage.thinking) as it arrives,
             # exactly like the native-Ollama path below — the old code only looked
@@ -1465,9 +1499,15 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             end
             # Structured tool calls (P2P/Ollama/llamacpp) — previously ignored, so
             # the loop saw an empty reply and logged "unparseable model output".
-            msg.tool_calls === nothing || (toolCalls = msg.tool_calls)
+                msg.tool_calls === nothing || (toolCalls = msg.tool_calls)
+            end
+        catch err
+            if cxl[] && err isa InvalidStateException
+                throw(Base.CancellationRequest())
+            end
+            rethrow()
         end
-        finish_thinking()
+            finish_thinking()
         full = String(take!(out))
         thinking = String(take!(thinkBuf))
         if isempty(strip(thinking))
@@ -1504,6 +1544,7 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     root = replace(rtrimSlash(baseUrl), r"/v1$" => "")
     @debug "streamCompletion path" jsonMode = jsonMode native = ((occursin(r":11434\b", root) || _isForwardedOllamaRoot(root)) && !jsonMode) model = model
     if (occursin(r":11434\b", root) || _isForwardedOllamaRoot(root)) && !jsonMode
+        cxlNative = Ref(false)
         try
             provider = FlootyStreams.OllamaProvider(baseURL = root,
                                                     timeout = Int(round(streamTimeoutS)))
@@ -1512,9 +1553,11 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             channel = FlootyStreams.chat(provider, messages, model, true,
                                          jsonMode ? "json" : nothing,
                                          Dict{String,Any}("num_predict" => Int(maxTokens)))
+            cxlNative = _watchCancelClose!(channel, gen_done)
             nativeContent = IOBuffer()
             nativeThink = IOBuffer()
             for resp in channel
+                Base.@cancel_check
                 # FlootyStreams.ChatResponse is a struct, not a dict: the old
                 # get(resp, :message) always threw and silently forced every
                 # completion onto the SSE fallback (so format=json never reached
@@ -1536,6 +1579,9 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             return withReasoning(String(take!(nativeContent)),
                                  String(take!(nativeThink)))
         catch err
+            if err isa Base.CancellationRequest || cxlNative[]
+                throw(Base.CancellationRequest())
+            end
             @debug "native ollama streaming failed; using the SSE path" exception = err
         end
     end
@@ -1564,6 +1610,25 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
             end
         end
     end
+    # ESC interrupt: close the socket when the caller's cancellation token fires.
+    cxlSse = Ref(false)
+    cxlToken = Base.CANCEL_TOKEN[]
+    if cxlToken !== nothing
+        @async begin
+            try
+                Base.ScopedValues.with(Base.CANCEL_TOKEN => cxlToken) do
+                    while !finished[]
+                        sleep(0.05)
+                    end
+                end
+            catch err
+                err isa Base.CancellationRequest || rethrow()
+                cxlSse[] = true
+                io = ioRef[]
+                io === nothing || (try close(io) catch end)
+            end
+        end
+    end
     try
         HTTP.open("POST", url; headers = headers) do io
             ioRef[] = io
@@ -1586,6 +1651,9 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
                            "$(round(streamTimeoutS; digits = 1))s " *
                            "(model/endpoint stopped sending)")
     catch err
+        if cxlSse[]
+            throw(Base.CancellationRequest())
+        end
         stalled[] && error("stream stalled: no data for " *
                            "$(round(streamTimeoutS; digits = 1))s " *
                            "(model/endpoint stopped sending)")
@@ -1597,6 +1665,9 @@ function streamCompletion(baseUrl::AbstractString, model::AbstractString,
     full = String(take!(content))
     think = String(take!(reasoning))
     gen_done[] = true
+    if cxlSse[]
+        throw(Base.CancellationRequest())
+    end
     if !saw_sse
         return chatCompletion(baseUrl, model, messages; temperature = temperature,
                               apiKey = apiKey, timeoutS = timeoutS,

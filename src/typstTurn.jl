@@ -53,6 +53,8 @@ function editorViewSnapshot(editor::FlootyEditor.EditorSession,
         println(io, "  ", isempty(diag.file) ? editor.path : diag.file,
                 ":", diag.line, ":", diag.column, " ", diag.severity, " ", diag.message)
     end
+    tabs = try FlootyEditor.editor_tabs_snapshot() catch; "" end
+    isempty(tabs) || println(io, tabs)
     if truncated
         println(io, "*** document truncated to the last ", TYPST_VIEW_TRUNC_BYTES,
                 " bytes at a line boundary; the beginning is not shown ***")
@@ -122,6 +124,19 @@ function parseTypstAction(reply::AbstractString)
             1
         end
         return (kind = :gotoLine, line = n, text = "")
+    elseif kind == "switchtab" || kind == "switch_tab" || kind == "activatetab"
+        n = try Int(get(act, :line, get(act, "line", 0))) catch; 0 end
+        return (kind = :switchTab, line = n, text = String(getstr(act, "path", getstr(act, "file", ""))),
+                path = String(getstr(act, "path", getstr(act, "file", ""))),
+                end_line = 0, parent_id = "")
+    elseif kind == "openfile" || kind == "open_file" || kind == "open"
+        p = String(getstr(act, "path", getstr(act, "file", "")))
+        return (kind = :openFile, line = 0, text = p, path = p,
+                end_line = 0, parent_id = String(getstr(act, "folder_id", "")))
+    elseif kind == "workspacesearch" || kind == "search" || kind == "find"
+        return (kind = :workspaceSearch, line = 0,
+                text = String(getstr(act, "query", getstr(act, "text", getstr(act, "pattern", "")))),
+                path = "", end_line = 0, parent_id = "")
     elseif kind == "comment" || kind == "review_comment"
         firstLine = try Int(get(act, :line, get(act, "line", 1))) catch; 1 end
         lastLine = try Int(get(act, :end_line, get(act, "end_line", firstLine))) catch; firstLine end
@@ -438,6 +453,8 @@ function editorViewSnapshot(editor::FlootyEditor.EditorSession)
             " caret=line ", editor.line, " col ", editor.column,
             " selection=", editor.selection_start, "..", editor.selection_end,
             " dirty=", editor.dirty)
+    tabs = try FlootyEditor.editor_tabs_snapshot() catch; "" end
+    isempty(tabs) || println(io, tabs)
     if truncated
         println(io, "*** document truncated to the last ", TYPST_VIEW_TRUNC_BYTES,
                 " bytes at a line boundary; the beginning is not shown ***")
@@ -461,6 +478,9 @@ and nothing else:
 {"action":"comment","path":"<file>","line":N,"end_line":N,"parent_id":"<optional>","body":"<text>"}
                                                                  add an inline review comment/reply
 {"action":"gotoLine","line":<1-based line number>}                move the user's caret
+{"action":"switchTab","path":"<open tab path>","line":<optional 1-based>}  switch to an already-open editor tab (the EDITOR VIEW lists them under EDITOR TABS), optionally jumping to a line — use this to visit a comment's file, e.g. switchTab to a comment's path then gotoLine
+{"action":"openFile","path":"<relative/absolute/bare filename>","folder_id":"<optional>"}  open a workspace file in a new tab (resolves across ALL workspace folders; bare filenames are searched everywhere)
+{"action":"workspaceSearch","query":"<string>"}                   search workspace file CONTENTS for a string; the TOOL RESULT lists folder_id + path matches — openFile the hits to inspect them
 {"action":"reply","text":"<answer to the user>"}                  answer, still open
 {"action":"done","summary":"<what happened>"}                     finish the task
 
@@ -628,6 +648,70 @@ function editorTurnFor!(sess::FlootyEditor.EditorSession, wv, text::AbstractStri
                         detail = "review comment failed: " * sprint(showerror, err)
                         toolOk = false
                     end
+                elseif parsed.kind === :switchTab
+                    target = String(parsed.path)
+                    switched = try
+                        switchEditorTabInWindow(target)
+                    catch err
+                        @debug "editor switchTab failed" exception = err
+                        false
+                    end
+                    if switched
+                        sleep(0.5)   # let the JS 'select' event sync this session's file/content
+                        n = Int(parsed.line)
+                        if n > 0
+                            try
+                                FlootyEditor.set_selection!(sess, 0, 0; line = n, column = 1)
+                            catch err
+                                @debug "editor switchTab gotoLine (Julia) failed" exception = err
+                            end
+                            try
+                                pushEditorCaretToWindow(wv, n)
+                            catch err
+                                @debug "editor switchTab gotoLine (JS) failed" exception = err
+                            end
+                            detail = "switched to tab " * target * " at line " * string(n)
+                        else
+                            detail = "switched to tab " * target
+                        end
+                    else
+                        detail = "could not switch to tab " * target *
+                                 " (no editor window, or tab not open — openFile it first)"
+                        toolOk = false
+                    end
+                elseif parsed.kind === :openFile
+                    okA, contentA, resolved = readWorkspaceFileAnyFolder(_workspaceKey(sess), parsed.path;
+                        preferredFolderId = String(parsed.parent_id))
+                    if !okA
+                        detail = "could not find " * String(parsed.path) * " in any workspace folder"
+                        toolOk = false
+                    else
+                        try
+                            FlootyEditor.set_file!(sess, resolved; read_content = false, allow_missing = true)
+                            FlootyEditor.set_content!(sess, contentA; source = "agent")
+                            FlootyEditor.mark_saved!(sess; path = resolved)
+                            pushEditorDocumentToWindow(wv, sess; saved = true)
+                            detail = "opened " * resolved
+                        catch err
+                            detail = "open failed: " * sprint(showerror, err)
+                            toolOk = false
+                        end
+                    end
+                elseif parsed.kind === :workspaceSearch
+                    okS, hits = try
+                        searchWorkspaceFiles(_workspaceKey(sess), parsed.text)
+                    catch err
+                        (false, Any[])
+                    end
+                    if !okS || isempty(hits)
+                        detail = "no matches for \"" * String(parsed.text) * "\" in workspace files"
+                    else
+                        lines = String[]
+                        for h in hits[1:min(end, 50)]
+                            push!(lines, "  " * string(get(h, "folder_id", "?")) * ": " * string(get(h, "file", "?")))
+                        end
+                        detail = "matches (folder_id: path — openFile to inspect):\n" * join(lines, "\n")
+                    end
                 elseif parsed.kind === :chat || parsed.kind === :done
                     finalText = strip(String(parsed.text))
                     complete = true
@@ -643,7 +727,8 @@ function editorTurnFor!(sess::FlootyEditor.EditorSession, wv, text::AbstractStri
                     push!(msgs, OllamaMessage(role = "user", content = "TOOL RESULT: " * detail))
                 end
                 pushEditorToolEvent(wv, sess, parsed.kind == :chat ? "agent" : String(parsed.kind), detail; ok = toolOk)
-                if parsed.kind === :setDocument || parsed.kind === :save
+                if parsed.kind === :setDocument || parsed.kind === :save ||
+                   parsed.kind === :switchTab || parsed.kind === :openFile
                     push!(msgs, OllamaMessage(role = "user",
                         content = "EDITOR VIEW:\n" * editorViewSnapshot(sess)))
                 end

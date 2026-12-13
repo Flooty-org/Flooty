@@ -29,6 +29,9 @@ exactly one JSON object:
 The path is resolved across every workspace folder; a bare filename is searched everywhere.
 To switch to an already-open editor tab, reply with exactly one JSON object:
 {"action":"switchTab","path":"<tab path or bare filename>","line":<optional 1-based>}
+To search workspace file contents for a string, reply with exactly one JSON object:
+{"action":"workspaceSearch","query":"<string to find>"}
+(You will see the matching files; openFile one to inspect it.)
 Do not describe terminal work instead of opening a terminal.
 """
 
@@ -93,6 +96,34 @@ function chatSwitchTabReply(sess, parsed, wv)
                "` — open it first (openFile)."
     end
     return prefix * "Could not switch editor tabs (no editor window is open)."
+end
+
+"""
+    chatWorkspaceSearchReply(sess, parsed) -> String
+
+Content-search the session's workspace folders for `parsed.task` and report
+matches as `folder_id: path` lines the user (or a follow-up openFile) can act on.
+"""
+function chatWorkspaceSearchReply(sess, parsed)
+    base = strip(parsed.text)
+    prefix = isempty(base) ? "" : base * "\n\n"
+    q = strip(String(parsed.task))
+    isempty(q) && return prefix * "Give me a string to search workspace files for."
+    okS, hits = try
+        searchWorkspaceFiles(_workspaceKey(sess), q)
+    catch err
+        @debug "chat workspaceSearch failed" exception = err
+        (false, Any[])
+    end
+    if !okS || isempty(hits)
+        return prefix * "No workspace files contain `" * first(q, 80) * "`."
+    end
+    lines = String[]
+    for h in hits[1:min(end, 50)]
+        push!(lines, "  " * string(get(h, "folder_id", "?")) * ": " * string(get(h, "file", "?")))
+    end
+    return prefix * "Matches for `" * first(q, 80) * "` (openFile one to inspect):\n" *
+           join(lines, "\n")
 end
 
 """
@@ -167,6 +198,15 @@ function parseChatReply(reply::AbstractString)
                         folder_id = "",
                         line = n)
             end
+        end
+        if kind in ("workspacesearch", "search", "find")
+            return (kind = :workspace_search,
+                    text = String(getstr(act, "reply", "")),
+                    task = String(getstr(act, "query", getstr(act, "text", getstr(act, "pattern", "")))),
+                    name = "",
+                    path = "",
+                    folder_id = "",
+                    line = 0)
         end
         if kind in ("openfile", "open")
             p = String(getstr(act, "path", ""))
@@ -413,6 +453,8 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                 shown = "Opened a new chat (" * first(child.id, 8) * ")."
             elseif parsed.kind === :switch_tab
                 shown = chatSwitchTabReply(sess, parsed, wv)
+            elseif parsed.kind === :workspace_search
+                shown = chatWorkspaceSearchReply(sess, parsed)
             elseif parsed.kind === :open_file
                 shown = chatOpenFileReply(sess, parsed)
             else

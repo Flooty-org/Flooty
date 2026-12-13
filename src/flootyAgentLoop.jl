@@ -193,6 +193,46 @@ if remnants appear in output, IGNORE them entirely.
 """
 
 """
+    _extractFunctionCallAction(text) -> JSON.Object or nothing
+
+Native function-call syntax some models emit instead of a JSON action object:
+`<function=NAME><parameter=KEY>value</parameter>...</function>` (Qwen-style;
+parameter tags may also carry a namespace prefix or `name="KEY"` form).
+Translated into the same Dict shape the JSON path returns, so every consumer
+(driver loop, chat, editor agents) EXECUTES it instead of leaking markup into
+the chat as prose.
+"""
+function _extractFunctionCallAction(text::AbstractString)
+    s = String(text)
+    m = match(Regex("<function\\s*=\\s*([A-Za-z_][A-Za-z0-9_]*)>(.*?)</function\\s*>", "s"), s)
+    m === nothing && return nothing
+    dict = Dict{String,Any}("action" => String(m.captures[1]))
+    body = String(m.captures[2])
+    for (k, v) in providerParameters(body)
+        dict[k] = v
+    end
+    for pm in eachmatch(Regex("<parameter\\s*=\\s*([A-Za-z_][A-Za-z0-9_]*)>(.*?)</parameter\\s*>", "s"), body)
+        dict[lowercase(String(pm.captures[1]))] = strip(String(pm.captures[2]))
+    end
+    for pm in eachmatch(Regex("<parameter\\s+name\\s*=\\s*\"([^\"]+)\"\\s*>(.*?)</parameter\\s*>", "s"), body)
+        dict[lowercase(String(pm.captures[1]))] = strip(String(pm.captures[2]))
+    end
+    for k in ("line", "end_line")
+        v = get(dict, k, nothing)
+        if v isa AbstractString
+            n = tryparse(Int, v)
+            n !== nothing && (dict[k] = n)
+        end
+    end
+    v = get(dict, "seconds", nothing)
+    if v isa AbstractString
+        n = tryparse(Float64, v)
+        n !== nothing && (dict["seconds"] = n)
+    end
+    return JSON.parse(JSON.json(dict))
+end
+
+"""
 Extract the FIRST BALANCED `{...}` CANDIDATE that parses as JSON AND carries
 an `action` key. Weak models wrap the payload in prose (“the output {INTENT_42}
 shows…”), so giving up on the first non-parsing candidate made every such
@@ -211,7 +251,7 @@ function extractActionJson(text::AbstractString)
     pos = firstindex(s)
     while true
         st = findnext('{', s, pos)
-        st === nothing && return nothing
+        st === nothing && return _extractFunctionCallAction(s)
         depth = 0
         inStr = false
         esc = false
@@ -240,7 +280,7 @@ function extractActionJson(text::AbstractString)
             end
             k = nextind(s, k)
         end
-        closeIdx == 0 && return nothing     # truncated JSON — nothing more to try
+        closeIdx == 0 && return _extractFunctionCallAction(s)     # truncated JSON — try native function syntax
         parsed = _tryParseActionCandidate(s[st:closeIdx])
         parsed !== nothing && return parsed
         pos = nextind(s, closeIdx)          # skip past this candidate, keep scanning

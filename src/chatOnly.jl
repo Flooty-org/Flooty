@@ -23,11 +23,40 @@ other text:
 {"action":"terminal","task":"<precise instruction for the terminal agent>"}
 To open a separate chat session, reply with exactly one JSON object:
 {"action":"chat","name":"<short name>"}
+To open a workspace file in the editor (so the user can see it), reply with
+exactly one JSON object:
+{"action":"openFile","path":"<path relative to any workspace folder, or a bare filename>"}
+The path is resolved across every workspace folder; a bare filename is searched everywhere.
 Do not describe terminal work instead of opening a terminal.
 """
 
 # Test hook: probes inject a completion instead of calling a model.
 const CHAT_COMPLETE = Ref{Union{Nothing,Function}}(nothing)
+
+"""
+    chatOpenFileReply(sess, parsed) -> String
+
+Resolve the requested file across every workspace folder of this chat session
+and open it in the editor. Returns the chat-visible confirmation/error text.
+"""
+function chatOpenFileReply(sess, parsed)
+    base = strip(parsed.text)
+    prefix = isempty(base) ? "" : base * "\n\n"
+    ok, content, resolved = readWorkspaceFileAnyFolder(_workspaceKey(sess), parsed.path;
+        preferredFolderId = parsed.folder_id)
+    if !ok
+        return prefix * "I could not find `" * first(parsed.path, 120) *
+               "` in any workspace folder."
+    end
+    try
+        launchEditorSession!(sess.id; path = resolved,
+            name = basename(resolved), content = content)
+        return prefix * "Opened `" * basename(resolved) * "` in the editor."
+    catch err
+        return prefix * "Found the file but could not open the editor: " *
+               sprint(showerror, err)
+    end
+end
 
 """
     parseChatReply(reply) -> (kind, text, task)
@@ -87,6 +116,17 @@ function parseChatReply(reply::AbstractString)
                         text = String(getstr(act, "reply", "")),
                         task = "",
                         name = name)
+            end
+        end
+        if kind in ("openFile", "open")
+            p = String(getstr(act, "path", ""))
+            if !isempty(strip(p)) && !_placeholderActionValue(p)
+                return (kind = :open_file,
+                        text = String(getstr(act, "reply", "")),
+                        task = "",
+                        name = "",
+                        path = p,
+                        folder_id = String(getstr(act, "folder_id", "")))
             end
         end
         body = String(getstr(act, "reply", getstr(act, "message", "")))
@@ -295,7 +335,7 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                     content = "SYSTEM NOTE: your previous reply contained reasoning " *
                               "only. Emit EXACTLY ONE JSON object now: " *
                               "{\"action\":\"terminal\",\"task\":\"…\"} to open " *
-                              "a terminal, or {\"reply\":\"…\"} to answer. " *
+                              "a terminal, {\"action\":\"openFile\",\"path\":\"…\"} to open a workspace file in the editor, or {\"reply\":\"…\"} to answer. " *
                               "Never reply with reasoning only."))
                 reply = _offthread(() -> fn(retry))
                 flushContentBuf()
@@ -321,6 +361,8 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
             elseif parsed.kind === :chat_session
                 child = launchChildChat!(sess.id; name = parsed.name)
                 shown = "Opened a new chat (" * first(child.id, 8) * ")."
+            elseif parsed.kind === :open_file
+                shown = chatOpenFileReply(sess, parsed)
             else
                 shown = parsed.text
             end

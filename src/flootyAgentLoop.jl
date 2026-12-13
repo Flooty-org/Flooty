@@ -81,7 +81,7 @@ and nothing else (no markdown fence):
 {"action":"workspaceWrite","folder_id":"<uuid>","path":"<relative-or-absolute-inside-folder>","content":"<text>"}   write a file (write permission)
 {"action":"workspaceSearch","query":"<substring>","folder_id":"<uuid-optional>"}   search files (read permission)
 {"action":"mcp","tool":"mcp_<server>__<tool>","arguments":{...}}   call an MCP tool (Blender, etc.)
-{"action":"openFile","folder_id":"<uuid-optional>","path":"<relative-or-absolute>"}   open a file in the editor so the user can SEE it (use whenever the user mentions a file that is not already open — do this before/instead of only reading it)
+{"action":"openFile","folder_id":"<uuid-optional>","path":"<relative-or-absolute>"}   open a file in the editor so the user can SEE it (use whenever the user mentions a file that is not already open — do this before/instead of only reading it; path resolves across ALL workspace folders, and a bare filename is searched everywhere, so folder_id is optional)
 {"action":"switchEditorTab","path":"<path from EDITOR TABS>"}   activate an already-open editor tab (you see the open tabs in EDITOR TABS)
 {"action":"feedback","title":"<t>","body":"<b>","kind":"info|warn|interrupt"}
 {"action":"done","summary":"<what was accomplished>"}
@@ -1718,15 +1718,12 @@ function performAction!(ctx::LoopContext, action::OpenFileAction,
         p = String(pick("path", ""))
         isempty(p) || (openPath = p)
     else
-        ws = ensureWorkspace!(key)
-        folderObj = isempty(String(action.folder_id)) ? nothing :
-                    folderById(ws, String(action.folder_id))
-        if folderObj !== nothing
-            openPath = isabspath(openPath) ? openPath : joinpath(String(folderObj.path), openPath)
-        else
-            openPath = isabspath(openPath) ? openPath : abspath(expanduser(openPath))
-        end
-        ok, content = readWorkspaceFile(key, action.folder_id, action.path; maxBytes = 2_000_000)
+        # Any workspace folder: exact join everywhere first, then a bare-name
+        # search — the model rarely knows folder ids.
+        rok, content, resolved = readWorkspaceFileAnyFolder(key, action.path;
+            preferredFolderId = String(action.folder_id))
+        ok = rok
+        rok && (openPath = resolved)
     end
     if ok
         try

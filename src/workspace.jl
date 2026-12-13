@@ -1237,6 +1237,80 @@ function readWorkspaceFile(key::AbstractString, folderId::Union{AbstractString,U
     end
 end
 
+"""
+    readWorkspaceFileAnyFolder(key, filePath; preferredFolderId="") -> (ok, content, abspath)
+
+Resolve `filePath` across EVERY workspace folder, not just the root/preferred
+one — the agent refers to files by workspace-relative path (or bare filename)
+without knowing folder ids:
+1. exact join in the preferred folder, then in every other folder
+   (absolute paths must land inside the folder being tried);
+2. basename search: walk each readable folder (pruned, bounded) for a file
+   named `basename(filePath)`; the match with the shortest path wins.
+Returns the absolute path for the editor tab label.
+"""
+function readWorkspaceFileAnyFolder(key::AbstractString, filePath::AbstractString;
+                                    preferredFolderId::AbstractString = "")
+    ws = ensureWorkspace!(key)
+    ordered = Any[]
+    preferred = folderById(ws, preferredFolderId)
+    preferred !== nothing && push!(ordered, preferred)
+    for id in ws.folder_order
+        f = get(ws.folders, id, nothing)
+        f === nothing && continue
+        any(o -> o === f, ordered) || push!(ordered, f)
+    end
+    # 1) Exact joins, preferred folder first.
+    for folder in ordered
+        hasFolderPermission(folder, :read) || continue
+        ok, content = readWorkspaceFile(key, string(folder.id), String(filePath);
+                                        maxBytes = 2_000_000)
+        ok || continue
+        ab = isabspath(filePath) ? abspath(String(filePath)) :
+             joinpath(String(folder.path), String(filePath))
+        return (true, content, ab)
+    end
+    # 2) Bare-name search across folders (shortest path wins).
+    base = basename(String(filePath))
+    isempty(base) && return (false, "", "")
+    best = nothing
+    for folder in ordered
+        hasFolderPermission(folder, :read) || continue
+        isdir(folder.path) || continue
+        budget = 20000
+        try
+            for (root, dirs, files) in walkdir(folder.path)
+                budget -= length(files) + length(dirs)
+                budget <= 0 && break
+                rel = relpath(root, folder.path)
+                depth = rel == "." ? 0 :
+                        count(==('/'), replace(rel, "\\" => "/")) + 1
+                if depth >= 12
+                    empty!(dirs)
+                else
+                    filter!(d -> !should_skip(d), dirs)
+                end
+                for file in files
+                    file == base || continue
+                    should_skip(file) && continue
+                    candRel = rel == "." ? file : joinpath(rel, file)
+                    candAbs = joinpath(String(folder.path), candRel)
+                    if best === nothing || length(candAbs) < best[1]
+                        best = (length(candAbs), folder, candRel)
+                    end
+                end
+            end
+        catch err
+            @debug "readWorkspaceFileAnyFolder walk failed" exception = err
+        end
+    end
+    best === nothing && return (false, "", "")
+    ok, content = readWorkspaceFile(key, string(best[2].id), best[3];
+                                    maxBytes = 2_000_000)
+    ok || return (false, "", "")
+    return (true, content, joinpath(String(best[2].path), best[3]))
+end
+
 function writeWorkspaceFile(key::AbstractString, folderId::Union{AbstractString,UUID}, filePath::AbstractString, content::AbstractString)
     ws = ensureWorkspace!(key)
     folder = folderById(ws, folderId)

@@ -167,17 +167,43 @@ end
 function workspaceReadUIRemote(session_id::AbstractString, folder_id::AbstractString, path::AbstractString)
     key = isempty(String(session_id)) ? _workspaceKey(ensureRootChatSession!()) : _workspaceKey(String(session_id))
     ws = ensureWorkspace!(key)
-    folder = folderById(ws, folder_id)
-    if folder !== nothing
+    # Any-folder resolution: preferred folder first, then every other folder
+    # in workspace order (SSH providers read over the tunnel, local folders
+    # via readWorkspaceFile). Bare-name search is local-only (see
+    # readWorkspaceFileAnyFolder); exact joins cover the remote case.
+    ordered = Any[]
+    preferred = folderById(ws, folder_id)
+    preferred !== nothing && push!(ordered, preferred)
+    for id in ws.folder_order
+        f = get(ws.folders, id, nothing)
+        f === nothing && continue
+        any(o -> o === f, ordered) || push!(ordered, f)
+    end
+    lastErr = ""
+    for folder in ordered
+        hasFolderPermission(folder, :read) || continue
         provider = workspaceProviderFor(folder)
+        joined = isabspath(path) ? abspath(String(path)) :
+                 joinpath(String(folder.path), String(path))
         if provider isa RemoteSSHWorkspaceProvider
             ok, content = remoteWorkspaceRead(provider, folder.path, path; maxBytes = 2_000_000)
-            return ok ? (success = true, path = String(path), name = basename(String(path)),
-                         content = String(content)) :
-                       (success = false, error = String(content))
+            if ok
+                return (success = true, path = joined, name = basename(String(path)),
+                        content = String(content))
+            end
+            lastErr = String(content)
+        else
+            ok, content = readWorkspaceFile(key, string(folder.id), String(path);
+                                            maxBytes = 2_000_000)
+            if ok
+                return (success = true, path = joined, name = basename(String(path)),
+                        content = String(content))
+            end
+            lastErr = String(content)
         end
     end
-    return workspaceReadUI(String(key), folder_id, path)
+    return (success = false,
+            error = isempty(lastErr) ? "file not found in any workspace folder: $path" : lastErr)
 end
 
 "Parse the most recent COMPLETED `cd …` command line out of a terminal tail.

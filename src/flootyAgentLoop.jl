@@ -83,7 +83,9 @@ and nothing else (no markdown fence):
 {"action":"mcp","tool":"mcp_<server>__<tool>","arguments":{...}}   call an MCP tool (Blender, etc.)
 {"action":"openFile","folder_id":"<uuid-optional>","path":"<relative-or-absolute>"}   open a file in the editor so the user can SEE it (use whenever the user mentions a file that is not already open — do this before/instead of only reading it; path resolves across ALL workspace folders, and a bare filename is searched everywhere, so folder_id is optional)
 {"action":"switchEditorTab","path":"<path from EDITOR TABS>"}   activate an already-open editor tab (you see the open tabs in EDITOR TABS)
-{"action":"spawnChild","session_type":"chat|terminal|editor","task":"<task for the child>","path":"<file for editor child>"}   commission a child/subagent session with its own context and a status/advice channel back to you; its edits and summary reach you as parent notes
+{"action":"spawnChild","session_type":"chat|terminal|editor","task":"<task for the child>","path":"<file for editor child>"}   commission a CHILD/subagent session with its OWN context/action space and a status/advice channel back to you; its edits and summary reach you as parent notes
+{"action":"spawnSibling","session_type":"editor|chat|terminal","task":"<shared task>","path":"<file for editor sibling>"}   spawn a SIBLING beside this session under the SAME parent, sharing the workspace folders; use when you want to open an editor for the same workspace and keep working in it yourself (not a subagent with its own context)
+CHILD vs SIBLING: child = delegated subagent with rewritten context/task and a report-back channel; sibling = another session under your parent sharing your workspace (e.g. editor beside a terminal); prefer spawnSibling to open a file for the user to see.
 {"action":"feedback","title":"<t>","body":"<b>","kind":"info|warn|interrupt"}
 {"action":"done","summary":"<what was accomplished>"}
 WORKSPACE ROOT: the root follows the terminal cwd until your FIRST prompt. On that first prompt the current directory is pinned as the root. After pinning, do not move the root; if you need another directory, request it and it will appear in the workspace attention pane for human approval.
@@ -769,6 +771,12 @@ struct SpawnChildAction <: AbstractAction
     path::String
 end
 
+struct SpawnSiblingAction <: AbstractAction
+    session_type::String
+    task::String
+    path::String
+end
+
 struct SwitchEditorTabAction <: AbstractAction
     path::String
 end
@@ -824,10 +832,16 @@ function parseAction(obj)::AbstractAction
         _mcp_arguments(obj))
     (kind == "openFile" || kind == "open") && return OpenFileAction(
         getstr(obj, "folder_id"), getstr(obj, "path"))
-    (kind == "spawnchild" || kind == "spawnChild" || kind == "spawn_child" || kind == "child") && return SpawnChildAction(
-        String(getstr(obj, "session_type", getstr(obj, "type", getstr(obj, "kind", "chat")))),
-        String(getstr(obj, "task", "")),
-        String(getstr(obj, "path", "")))
+    (kind == "spawnchild" || kind == "spawnChild" || kind == "spawn_child" || kind == "child") &&
+        return SpawnChildAction(
+            String(getstr(obj, "session_type", getstr(obj, "type", getstr(obj, "kind", "chat")))),
+            String(getstr(obj, "task", "")),
+            String(getstr(obj, "path", "")))
+    (kind == "spawnsibling" || kind == "spawnSibling" || kind == "spawn_sibling" || kind == "sibling") &&
+        return SpawnSiblingAction(
+            String(getstr(obj, "session_type", getstr(obj, "type", getstr(obj, "kind", "editor")))),
+            String(getstr(obj, "task", "")),
+            String(getstr(obj, "path", "")))
     (kind == "switchEditorTab" || kind == "editorTab") && return SwitchEditorTabAction(
         getstr(obj, "path"))
     return UnknownAction(kind)
@@ -1859,6 +1873,90 @@ function performAction!(ctx::LoopContext, action::OpenFileAction,
     return :continue
 end
 
+# ---- session spawning: dispatch on the requested type -----------------------
+# Each type owns its launcher; adding a new session type is a new method, not
+# another branch in a growing if/else chain.
+_spawn_kind(s::AbstractString) = Symbol(lowercase(strip(String(s))))
+
+"Children added to `host` since `before` (id snapshot)."
+_spawned_child(host, before::Set{String}) =
+    (added = filter!(id -> !(id in before), String.(host.children));
+     isempty(added) ? nothing : sessionForId(added[end]))
+
+"Editor session under `host_id`, optionally sharing another session's workspace."
+function spawn_session!(::Val{:editor}, host_id::AbstractString;
+                        task::AbstractString = "", path::AbstractString = "",
+                        name::AbstractString = "", workspace_key::AbstractString = "")
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    before = Set(String.(host.children))
+    launchEditorSession!(String(host_id); path = String(path),
+        name = isempty(String(name)) ? (isempty(String(path)) ? "Editor" : basename(String(path))) : String(name),
+        workspace_key = String(workspace_key))
+    _spawned_child(host, before)
+end
+spawn_session!(::Val{:typst}, host_id::AbstractString; kwargs...) =
+    spawn_session!(Val(:editor), host_id; kwargs...)
+
+"Chat session under `host_id`."
+function spawn_session!(::Val{:chat}, host_id::AbstractString;
+                        task::AbstractString = "", path::AbstractString = "",
+                        name::AbstractString = "", workspace_key::AbstractString = "")
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    before = Set(String.(host.children))
+    launchChildChat!(String(host_id); name = isempty(String(name)) ? first(String(task), 40) : String(name))
+    _spawned_child(host, before)
+end
+
+"Terminal session under `host_id`, commissioned with `task`."
+function spawn_session!(::Val{:terminal}, host_id::AbstractString;
+                        task::AbstractString = "", path::AbstractString = "",
+                        name::AbstractString = "", workspace_key::AbstractString = "")
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    before = Set(String.(host.children))
+    launchChatTerminal!(String(task); parent_id = String(host_id))
+    _spawned_child(host, before)
+end
+
+"Unknown session type: no spawn."
+spawn_session!(::Val, host_id::AbstractString; kwargs...) = nothing
+
+function performAction!(ctx::LoopContext, action::SpawnSiblingAction,
+                        ::TerminalSnapshot)::Symbol
+    loopTool(ctx, "spawnSibling", action.session_type * ": " * first(action.task, 120))
+    current = sessionForId(sessionIdFor(ctx.sess))
+    detail = "could not spawn sibling (no parent session)"
+    ok = false
+    if current !== nothing
+        # A sibling shares the CURRENT session's parent AND workspace: e.g. an
+        # editor beside a terminal, looking at the same granted folders.
+        parent_id = try getproperty(current, :parent) catch; nothing end
+        shared_parent = parent_id === nothing ? nothing : sessionForId(String(parent_id))
+        shared_parent === nothing && (shared_parent = ensureRootChatSession!())
+        target = lowercase(strip(String(action.session_type)))
+        kind = isempty(target) ? :editor : _spawn_kind(target)
+        sibling = spawn_session!(Val(kind), String(shared_parent.id);
+            task = action.task, path = action.path,
+            name = isempty(action.path) ? "" : basename(action.path),
+            workspace_key = _workspaceKey(ctx.sess))
+        if sibling !== nothing
+            commissionChildSession!(shared_parent, sibling; task = action.task,
+                name = isempty(action.path) ? target : basename(action.path))
+            detail = "spawned " * target * " SIBLING " * String(sibling.id) *
+                     " under " * String(shared_parent.id) * " (shared workspace)"
+            ok = true
+        else
+            detail = "could not spawn " * target * " sibling"
+        end
+    end
+    loopToolResult(ctx, ok, detail)
+    push!(ctx.messages, OllamaMessage(role = "user",
+        content = "ACTION RESULT: " * (ok ? "ok" : "ERROR") * "\n" * detail))
+    return :continue
+end
+
 function performAction!(ctx::LoopContext, action::SpawnChildAction,
                         ::TerminalSnapshot)::Symbol
     loopTool(ctx, "spawnChild", action.session_type * ": " * first(action.task, 120))
@@ -1866,20 +1964,11 @@ function performAction!(ctx::LoopContext, action::SpawnChildAction,
     detail = "could not spawn child (no parent session)"
     ok = false
     if parent !== nothing
-        target = lowercase(strip(action.session_type))
-        child = if target in ("chat", "child", "")
-            launchChildChat!(String(parent.id); name = first(action.task, 40))
-        elseif target == "terminal"
-            launchChatTerminal!(String(action.task); parent_id = String(parent.id))
-        elseif (target == "editor" || target == "typst") && !isempty(strip(action.path))
-            before = Set(String.(parent.children))
-            launchEditorSession!(String(parent.id); path = action.path,
-                                 name = basename(action.path))
-            added = filter!(id -> !(id in before), String.(parent.children))
-            isempty(added) ? nothing : sessionForId(added[end])
-        else
-            nothing
-        end
+        target = lowercase(strip(String(action.session_type)))
+        kind = in(target, ("", "child")) ? :chat : _spawn_kind(target)
+        child = spawn_session!(Val(kind), String(parent.id);
+            task = action.task, path = action.path,
+            name = isempty(action.path) ? "" : basename(action.path))
         if child !== nothing
             commissionChildSession!(parent, child; task = action.task,
                                     name = isempty(action.path) ? target : basename(action.path))

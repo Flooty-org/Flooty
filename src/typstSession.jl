@@ -669,7 +669,8 @@ newTypstSessionHandler(parent_id::AbstractString = "", path::AbstractString = ""
 function launchEditorSession!(parent_id::AbstractString = "";
                               path::AbstractString = "",
                               name::AbstractString = "Editor",
-                              content::AbstractString = "")
+                              content::AbstractString = "",
+                              workspace_key::AbstractString = "")
     root = ensureRootChatSession!()
     parent = isempty(parent_id) ? nothing : sessionForId(parent_id)
     rawPath = strip(String(path))
@@ -680,7 +681,9 @@ function launchEditorSession!(parent_id::AbstractString = "";
     requested = rawPath
     remoteDir = false
     try
-        ws = ensureWorkspace!(_workspaceKey(parent === nothing ? root : parent))
+        key = isempty(String(workspace_key)) ?
+              _workspaceKey(parent === nothing ? root : parent) : String(workspace_key)
+        ws = ensureWorkspace!(key)
         folder = find_folder_for_path(ws, requested)
         folder !== nothing &&
             providerKind(workspaceProviderFor(folder)) === :ssh &&

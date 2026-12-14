@@ -619,6 +619,13 @@ function _permissionChanged!(key::AbstractString, folder::WorkspaceFolder, note:
     return nothing
 end
 function _layoutForSession(sess)
+    # The session's OWN layout field is authoritative; the type is only a
+    # fallback. This is what lets any session type declare its layout and
+    # compound/child sessions fold their parent's interface.
+    kind = try getproperty(sess, :layout) catch; nothing end
+    if kind isa Symbol && haskey(FlootyLayout.LAYOUTS, kind)
+        return FlootyLayout.LAYOUTS[kind]
+    end
     sess isa ChatSession && return FlootyLayout.CHAT_LAYOUT
     sess isa BrowserSession && return FlootyLayout.BROWSER_LAYOUT
     return FlootyLayout.TERMINAL_LAYOUT

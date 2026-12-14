@@ -9,7 +9,12 @@
 
 using UUIDs
 
-abstract type AbstractSession end
+# ONE session root: Flooty's sessions and the FlootyEditor/PDF/Canvas layers
+# must be visible to the same tree walks (parent/children, trace, steer).
+# Previously EditorSession et al. descended from FlootyAbstract.AbstractSession
+# while these types descended from a separate local abstract type, so an editor
+# child was invisible to `isa AbstractSession` everywhere.
+abstract type AbstractSession <: FlootyAbstract.AbstractSession end
 abstract type AbstractPanelSession <: AbstractSession end
 
 "One user-visible session. `:chat` today; `:terminal`/`:typst` become children."
@@ -107,15 +112,32 @@ const SESSIONS = Dict{String,Any}()
 const SESSIONS_LOCK = ReentrantLock()
 const CHAT_SESSION = Ref{Union{Nothing,ChatSession}}(nothing)
 
-registerSession!(s) = lock(SESSIONS_LOCK) do
-    SESSIONS[s.id] = s
-    try
-        ensureDefaultWorkspace!(s)
-    catch err
-        @debug "Flooty workspace auto-register failed" exception = err
+function registerSession!(s)
+    lock(SESSIONS_LOCK) do
+        SESSIONS[String(s.id)] = s
+        try
+            ensureDefaultWorkspace!(s)
+        catch err
+            @debug "Flooty workspace auto-register failed" exception = err
+        end
+        # Link to the parent generically for EVERY session type (including
+        # Editor/PDF/Canvas layers), so spawn code never needs ad-hoc pushes.
+        parent_id = try getproperty(s, :parent) catch; nothing end
+        if parent_id !== nothing
+            parent = get(SESSIONS, String(parent_id), nothing)
+            if parent !== nothing && hasproperty(parent, :children)
+                child_id = String(s.id)
+                kids = getproperty(parent, :children)
+                child_id in kids || push!(kids, child_id)
+            end
+        end
+        try
+            _registerGraphSession!(s)
+        catch err
+            @debug "graph session registration failed" exception = err
+        end
+        return s
     end
-    _registerGraphSession!(s)
-    return s
 end
 
 sessionForId(id::AbstractString) = lock(SESSIONS_LOCK) do

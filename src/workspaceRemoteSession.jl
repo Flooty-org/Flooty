@@ -734,7 +734,7 @@ function ensureRemoteWorkspaceBridge!(session_id::AbstractString, remote::Abstra
 end
 
 function remoteWorkspaceCall(session_id::AbstractString, op::AbstractString, payload;
-                             timeout::Real = 3.0)
+                             timeout::Real = 10.0)
     # Bridges are registered under the TERMINAL session key (TerminalSession.id)
     # but callers often pass the JULIA session id (sessionIdFor(repl)) — they can
     # differ. Try every known alias before giving up, then the last bridge.
@@ -779,8 +779,9 @@ function remoteWorkspaceCall(session_id::AbstractString, op::AbstractString, pay
         end
     end
     if timedwait(() -> istaskdone(task), Float64(timeout); pollint = 0.05) != :ok
+        # A single slow call (e.g. a deep search) must NOT permanently kill the
+        # bridge — that made every later openFile/search fail too.
         @debug "remote workspace bridge call timed out" op = String(op) remote = bridge.remote
-        bridge.failed[] = true
         return nothing
     end
     return try

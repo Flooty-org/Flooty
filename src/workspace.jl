@@ -302,6 +302,34 @@ function _copyish(command::AbstractString)::Bool
     occursin(r"(^|[\s;(|&])(cp|rsync|ln|install)(\s|$)", String(command))
 end
 
+"""
+    _anyWorkspaceAllows(path, operation) :: Bool
+
+A granted folder is granted no matter which workspace KEY the caller happens to
+resolve to (terminal id vs root chat id vs a reattached session). Check EVERY
+workspace's folders so a genuinely granted path is never treated as denied —
+the old single-workspace check flooded the folder into "needs attention".
+"""
+function _anyWorkspaceAllows(path::AbstractString, operation::Symbol)::Bool
+    target = String(path)
+    allowed = false
+    lock(WORKSPACE_STATE_LOCK) do
+        for ws in values(WORKSPACES)
+            for folder in values(ws.folders)
+                FlootyWorkspaces.contains_path(folder, target) || continue
+                if operation === :write && folder.readonly
+                    continue
+                end
+                if hasFolderPermission(folder, operation)
+                    allowed = true
+                    return
+                end
+            end
+        end
+    end
+    return allowed
+end
+
 function workspaceCommandPermitted(command::AbstractString, sess)
     key = _workspaceKey(sess)
     ws = ensureWorkspace!(key)
@@ -357,7 +385,7 @@ function workspaceCommandPermitted(command::AbstractString, sess)
     writeish = _writeish(command)
     if writeish && _copyish(command) && length(paths) >= 2
         for path in paths[1:end-1]
-            if !FlootyWorkspaces.can_read(ws, path)
+            if !_anyWorkspaceAllows(path, :read)
                 _cachedDenial(ws, path, :read) &&
                     return (false, "read denied at $path (not granted)")
                 _requestWorkspaceAttention!(ws, _workspaceKey(sess), path, "read", "agent needs read access")
@@ -365,7 +393,7 @@ function workspaceCommandPermitted(command::AbstractString, sess)
             end
         end
         dst = paths[end]
-        if !FlootyWorkspaces.can_write(ws, dst)
+            if !_anyWorkspaceAllows(dst, :write)
             _cachedDenial(ws, dst, :write) &&
                 return (false, "write denied at $dst (not granted)")
             _requestWorkspaceAttention!(ws, _workspaceKey(sess), dst, "write", "agent needs write access")
@@ -374,7 +402,7 @@ function workspaceCommandPermitted(command::AbstractString, sess)
         return (true, "")
     elseif writeish
         for path in paths
-            if !FlootyWorkspaces.can_write(ws, path)
+            if !_anyWorkspaceAllows(path, :write)
                 _cachedDenial(ws, path, :write) &&
                     return (false, "write denied at $path (not granted)")
                 _requestWorkspaceAttention!(ws, _workspaceKey(sess), path, "write", "agent needs write access")
@@ -384,7 +412,7 @@ function workspaceCommandPermitted(command::AbstractString, sess)
         return (true, "")
     else
         for path in paths
-            if !FlootyWorkspaces.can_read(ws, path)
+            if !_anyWorkspaceAllows(path, :read)
                 _cachedDenial(ws, path, :read) &&
                     return (false, "read denied at $path (not granted)")
                 _requestWorkspaceAttention!(ws, _workspaceKey(sess), path, "read", "agent needs read access")

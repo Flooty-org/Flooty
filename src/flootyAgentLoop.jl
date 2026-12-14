@@ -2482,9 +2482,12 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
             # Visible background thinking: capture <thinking> BEFORE stripThinking
             # discards it, and stream it to the side panel.
             thinking = extractThinking(reply)
-            if !reasoningRetried && !isempty(strip(thinking)) &&
+            # Encode EVERY thinking-only reply, not just the first: a model can
+            # produce several reasoning episodes in a run, and gating this once
+            # made later ones fall through to a warning/continue forever.
+            if !isempty(strip(thinking)) &&
                isempty(strip(stripProviderMarkup(stripThinking(reply))))
-                reasoningRetried = true
+                 reasoningRetried = true
                 loopSay(ctx, "[retry] reasoning-only reply — encoding the intended action")
                 retryReply = encodeActionFromThinking(ctx, thinking)
                 if ctx.interrupted
@@ -2613,6 +2616,15 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                 # visible so "why did this not parse" is answerable from the
                 # transcript alone.
                 rawShown = stripProviderMarkup(stripThinking(reply))
+                if isempty(strip(rawShown)) && !isempty(strip(thinking))
+                    # Pure reasoning with no action and a failed encoder: stop
+                    # cleanly instead of spinning on the same thinking-only reply.
+                    finalText = "Model returned reasoning only — no command was run. " *
+                                "Rephrase or try a smaller driver model."
+                    ctx.result.summary = finalText
+                    loopSay(ctx, "[stop] " * finalText)
+                    break
+                end
                 isempty(strip(rawShown)) && (rawShown = String(reply))
                 # Generic local models regularly answer in prose instead of a
                 # Flooty action JSON object. Fall back to rendering that reply

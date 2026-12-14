@@ -1773,6 +1773,8 @@ function workspaceUIState(session_id::AbstractString = "")
             name = ws.name,
             kind = string(layout.kind),
             layout = string(layout.kind),
+            interfaces = String[String(x) for x in sessionInterfaces(sess)],
+            compound = isCompoundSession(sess),
             workspace_visible = FlootyLayout.workspaceVisible(layout),
             terminal = FlootyLayout.terminalVisible(layout),
             root_folder_id = root === nothing ? "" : root.folder_id,

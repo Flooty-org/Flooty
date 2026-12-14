@@ -57,6 +57,12 @@ function editorEditDigest(oldText::AbstractString, newText::AbstractString)
 end
 
 function editorEditNote(sess, editor)
+    # A child editor's user edits reach the parent BOTH as a live monitor note
+    # and as a durable parent trace (status/advice channel for compound sessions).
+    note(text) = begin
+        pushMonitorNote!(sess, text; source = :editor)
+        notifyParentOfChild!(editor, "edit", text; source = :editor)
+    end
     lock(EDITOR_TRACE_LOCK) do
         prev = get(EDITOR_LAST_TEXT, sess, "")
         EDITOR_LAST_TEXT[sess] = editor.content
@@ -66,22 +72,16 @@ function editorEditNote(sess, editor)
             return nothing
         end
         if digest === nothing
-            return pushMonitorNote!(sess, "user edited the document"; source = :editor)
+            return note("user edited the document")
         end
         if prev != editor.content
             removed, added = digest.removed, digest.added
             if removed > 0 && added > 0
-                pushMonitorNote!(sess,
-                    "user replaced lines $(digest.oldStart)–$(digest.oldEnd) with lines $(digest.newStart)–$(digest.newEnd)";
-                    source = :editor)
+                note("user replaced lines $(digest.oldStart)–$(digest.oldEnd) with lines $(digest.newStart)–$(digest.newEnd)")
             elseif removed > 0
-                pushMonitorNote!(sess,
-                    "user deleted lines $(digest.oldStart)–$(digest.oldEnd)";
-                    source = :editor)
+                note("user deleted lines $(digest.oldStart)–$(digest.oldEnd)")
             else
-                pushMonitorNote!(sess,
-                    "user inserted lines $(digest.newStart)–$(digest.newEnd)";
-                    source = :editor)
+                note("user inserted lines $(digest.newStart)–$(digest.newEnd)")
             end
         end
         return nothing

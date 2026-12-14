@@ -500,6 +500,84 @@ function steerSession!(to_id::AbstractString, kind::AbstractString,
     return true
 end
 
+# ---- compound sessions / children ------------------------------------------
+"Interfaces declared by a session (a compound session declares several)."
+function sessionInterfaces(sess)
+    try
+        v = getproperty(sess, :interfaces)
+        return v isa AbstractVector ? Symbol[Symbol(String(x)) for x in v] : Symbol[]
+    catch
+        return Symbol[]
+    end
+end
+
+isCompoundSession(sess) = length(sessionInterfaces(sess)) > 1
+
+"Siblings of a session: other children of the same parent, or utility edges."
+function sessionSiblings(sess)
+    out = Any[]
+    parent_id = try getproperty(sess, :parent) catch; nothing end
+    if parent_id !== nothing
+        parent = sessionForId(String(parent_id))
+        if parent !== nothing && hasproperty(parent, :children)
+            for id in getproperty(parent, :children)
+                id == String(sess.id) && continue
+                s = sessionForId(String(id))
+                s !== nothing && push!(out, s)
+            end
+        end
+    end
+    return out
+end
+
+"""
+    notifyParentOfChild!(child, kind, text; source) -> Bool
+
+The child→parent channel for compound/subagent sessions: a concrete child
+status/advice event reaches the parent's DRIVER note queue and the durable
+parent-trace store. User or agent actions in a child editor use the same path.
+"""
+function notifyParentOfChild!(child, kind::AbstractString, text::AbstractString;
+                             source::Symbol = :child)
+    parent_id = try getproperty(child, :parent) catch; nothing end
+    parent_id === nothing && return false
+    parent = sessionForId(String(parent_id))
+    parent === nothing && return false
+    body = string(String(child.id), "/", source, "/", String(kind), ": ", String(text))
+    pushMonitorNote!(parent, body; source = source)
+    pushTraceToParent!(child, SessionTrace(String(child.id), source, String(kind), String(text)))
+    return true
+end
+
+"""
+    commissionChildSession!(parent, child; task, name) -> child
+
+Attach `child` to `parent` as a subagent: parent link, a fresh task/advice
+channel, and a spawned trace back to the parent so it can report on the child.
+"""
+function commissionChildSession!(parent, child; task::AbstractString = "",
+                                 name::AbstractString = "")
+    try
+        setParent!(String(child.id), String(parent.id))
+    catch
+        try
+            child.parent = parent.id
+        catch
+        end
+    end
+    lock(PARENT_NOTES_LOCK) do
+        delete!(PARENT_NOTES, String(child.id))
+    end
+    if !isempty(strip(String(task)))
+        steerSession!(String(child.id), "task", String(task))
+        pushMonitorNote!(child, "TASK: " * String(task); source = :parent)
+    end
+    notifyParentOfChild!(child, "spawned",
+        (isempty(strip(String(name))) ? String(child.id) : String(name)) *
+        (isempty(strip(String(task))) ? "" : " — " * first(String(task), 160)))
+    return child
+end
+
 "Driver-published, concrete session status (mirrored to the parent)."
 function setSessionStatus!(sess, status::AbstractString)
     (sess isa AbstractSession) ||

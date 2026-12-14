@@ -613,6 +613,7 @@ function editorTurnFor!(sess::FlootyEditor.EditorSession, wv, text::AbstractStri
                             catch err
                                 @debug "editor push after save failed" exception = err
                             end
+                            notifyParentOfChild!(sess, "save", "saved " * written; source = :editor)
                             detail = "saved " * written
                         else
                             detail = "save failed: " * String(info)
@@ -643,6 +644,9 @@ function editorTurnFor!(sess::FlootyEditor.EditorSession, wv, text::AbstractStri
                             parent_id = parsed.parent_id,
                             author = "agent")
                         pushEditorReviewRefresh(wv)
+                        notifyParentOfChild!(sess, "comment",
+                            "review comment at " * path * ":" * string(parsed.line) * " — " * parsed.text;
+                            source = :editor)
                         detail = "review comment added at " * path * ":" * string(parsed.line)
                     catch err
                         detail = "review comment failed: " * sprint(showerror, err)
@@ -739,10 +743,11 @@ function editorTurnFor!(sess::FlootyEditor.EditorSession, wv, text::AbstractStri
             end
             isempty(strip(String(finalText))) && (finalText = "Done.")
             wv === nothing || pushAgentEventToWindow(wv, AgentProgressEvent(sess.id, ""))
-            ev = AgentTextEvent(sess.id, String(finalText))
-            recordAgentEvent!(conv, ev)
-            wv === nothing || pushAgentEventToWindow(wv, ev)
-            sess.status = "idle"
+             ev = AgentTextEvent(sess.id, String(finalText))
+             recordAgentEvent!(conv, ev)
+             wv === nothing || pushAgentEventToWindow(wv, ev)
+             notifyParentOfChild!(sess, "summary", String(finalText); source = :editor)
+             sess.status = "idle"
         catch err
             try
                 @error "editor turn failed" exception = (err, catch_backtrace())

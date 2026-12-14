@@ -803,6 +803,43 @@ function _remote_model_state(tid::AbstractString = "")
     merge(state, (available = available,))
 end
 
+"Bridge op handlers: op string -> (payload, tid) -> response. Adding an op is
+a new function + one entry here, not another branch in the serve loop."
+_bridge_init(payload, tid) = Dict("success" => true, "path" => homedir())
+_bridge_models(payload, tid) = _remote_model_state(tid)
+function _bridge_set_model(payload, tid)
+    wanted = String(get(payload, "model", ""))
+    # Empty is an EXPLICIT off, not a no-op: apply it so the remote driver
+    # stops using a model instead of silently keeping its old one.
+    selectAgentModel(wanted, "")
+    merge(_remote_model_state(tid), (current = wanted,))
+end
+function _bridge_set_monitor(payload, tid)
+    wanted = String(get(payload, "model", ""))
+    selectMonitorModel(wanted, "")
+    merge(_remote_model_state(tid), (monitor = wanted,))
+end
+_bridge_state(payload, tid) = workspaceUIState(tid)
+_bridge_files(payload, tid) = workspaceFilesUIView(tid, String(get(payload, "folder_id", "")))
+_bridge_search(payload, tid) = workspaceSearchFilesUI(tid, String(get(payload, "query", "")))
+_bridge_read(payload, tid) = workspaceReadUIRemote(tid, String(get(payload, "folder_id", "")),
+                                                   String(get(payload, "path", "")))
+_bridge_changes(payload, tid) = workspaceChangeStatus(tid)
+_bridge_add(payload, tid) = workspaceUIAdd(tid, String(get(payload, "path", "")), String(get(payload, "name", "")))
+
+const BRIDGE_HANDLERS = Dict{String,Function}(
+    "init" => _bridge_init,
+    "models" => _bridge_models,
+    "setModel" => _bridge_set_model,
+    "setMonitorModel" => _bridge_set_monitor,
+    "workspaceState" => _bridge_state,
+    "workspaceFiles" => _bridge_files,
+    "workspaceSearchFiles" => _bridge_search,
+    "workspaceReadFile" => _bridge_read,
+    "workspaceChanges" => _bridge_changes,
+    "workspaceAddFolder" => _bridge_add,
+)
+
 function serve_workspace_bridge(input = stdin, output = stdout)
     home = homedir()
     add = workspaceUIAdd("", home, basename(home))
@@ -821,36 +858,10 @@ function serve_workspace_bridge(input = stdin, output = stdout)
         payload = get(req, "payload", Dict{String,Any}())
         payload isa AbstractDict || (payload = Dict{String,Any}())
         tid = ""
-        resp = if op == "init"
-            Dict("success" => true, "path" => home)
-        elseif op == "models"
-            _remote_model_state(tid)
-        elseif op == "setModel"
-            wanted = String(get(payload, "model", ""))
-            # Empty is an EXPLICIT off, not a no-op: apply it so the remote
-            # driver stops using a model instead of silently keeping its old one.
-            selectAgentModel(wanted, "")
-            merge(_remote_model_state(tid), (current = wanted,))
-        elseif op == "setMonitorModel"
-            wanted = String(get(payload, "model", ""))
-            selectMonitorModel(wanted, "")
-            merge(_remote_model_state(tid), (monitor = wanted,))
-        elseif op == "workspaceState"
-            workspaceUIState(tid)
-        elseif op == "workspaceFiles"
-            workspaceFilesUIView(tid, String(get(payload, "folder_id", "")))
-        elseif op == "workspaceSearchFiles"
-            workspaceSearchFilesUI(tid, String(get(payload, "query", "")))
-        elseif op == "workspaceReadFile"
-            workspaceReadUIRemote(tid, String(get(payload, "folder_id", "")),
-                                  String(get(payload, "path", "")))
-        elseif op == "workspaceChanges"
-            workspaceChangeStatus(tid)
-        elseif op == "workspaceAddFolder"
-            workspaceUIAdd(tid, String(get(payload, "path", "")), String(get(payload, "name", "")))
-        else
-            Dict("success" => false, "error" => "unknown op: $op")
-        end
+        handler = get(BRIDGE_HANDLERS, op, nothing)
+        resp = handler === nothing ?
+            Dict("success" => false, "error" => "unknown op: $op") :
+            handler(payload, tid)
         println(output, JSON.json(resp))
         flush(output)
     end

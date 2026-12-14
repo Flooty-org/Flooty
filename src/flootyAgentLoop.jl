@@ -799,52 +799,71 @@ function mcpToolsSystemMessage()
            join(lines, "\n")
 end
 
+"Parse the model's action object into a concrete `AbstractAction`.
+
+Per-kind constructors in ACTION_PARSERS: adding an action is a new entry, not a
+new branch in a growing chain (Julia dispatch via table lookup here, since the
+key is a runtime string)."
+
+"SpawnChild constructor (shared by its alias spellings)."
+_spawn_parse_obj(obj) = SpawnChildAction(
+    String(getstr(obj, "session_type", getstr(obj, "type", getstr(obj, "kind", "chat")))),
+    String(getstr(obj, "task", "")),
+    String(getstr(obj, "path", "")))
+
+"SpawnSibling constructor (shared by its alias spellings)."
+_spawn_parse_sibling(obj) = SpawnSiblingAction(
+    String(getstr(obj, "session_type", getstr(obj, "type", getstr(obj, "kind", "editor")))),
+    String(getstr(obj, "task", "")),
+    String(getstr(obj, "path", "")))
+
+"Per-kind constructors: action string -> action object."
+const ACTION_PARSERS = Dict{String,Function}(
+    "send" => obj -> SendAction(getstr(obj, "code"),
+                                lowercase(getstr(obj, "target", "main"))),
+    "parallel" => obj -> ParallelAction(_parallelSends(obj)),
+    "type" => obj -> TypeAction(getstr(obj, "keys")),
+    "newTerminal" => obj -> NewTerminalAction(""),
+    "newChat" => obj -> NewChatAction(getstr(obj, "reason")),
+    "splitTerminal" => obj -> SplitTerminalAction(
+        getstr(obj, "reason"), getstr(obj, "orientation", "vertical")),
+    "closeSplit" => obj -> CloseSplitAction(),
+    "compact" => obj -> CompactAction(),
+    "wait" => obj -> WaitAction(clamp(Float64(get(obj, :seconds, 1.0)), 0.1, 10.0)),
+    "interrupt" => obj -> InterruptAction(getstr(obj, "reason")),
+    "feedback" => obj -> FeedbackAction(getstr(obj, "title", "Flooty Agent"),
+                                        getstr(obj, "body"),
+                                        getstr(obj, "kind", "info")),
+    "done" => obj -> DoneAction(getstr(obj, "summary")),
+    "workspaceList" => obj -> WorkspaceListAction(),
+    "workspaceRead" => obj -> WorkspaceReadAction(
+        getstr(obj, "folder_id"), getstr(obj, "path")),
+    "workspaceWrite" => obj -> WorkspaceWriteAction(
+        getstr(obj, "folder_id"), getstr(obj, "path"), getstr(obj, "content")),
+    "workspaceSearch" => obj -> WorkspaceSearchAction(
+        getstr(obj, "query"),
+        isempty(getstr(obj, "folder_id")) ? nothing : getstr(obj, "folder_id")),
+    "mcp" => obj -> MCPAction(getstr(obj, "tool"), _mcp_arguments(obj)),
+    "mcpCall" => obj -> MCPAction(getstr(obj, "tool"), _mcp_arguments(obj)),
+    "openFile" => obj -> OpenFileAction(getstr(obj, "folder_id"), getstr(obj, "path")),
+    "open" => obj -> OpenFileAction(getstr(obj, "folder_id"), getstr(obj, "path")),
+    "spawnchild" => _spawn_parse_obj,
+    "spawnChild" => _spawn_parse_obj,
+    "spawn_child" => _spawn_parse_obj,
+    "child" => _spawn_parse_obj,
+    "spawnsibling" => _spawn_parse_sibling,
+    "spawnSibling" => _spawn_parse_sibling,
+    "spawn_sibling" => _spawn_parse_sibling,
+    "sibling" => _spawn_parse_sibling,
+    "switchEditorTab" => obj -> SwitchEditorTabAction(getstr(obj, "path")),
+    "editorTab" => obj -> SwitchEditorTabAction(getstr(obj, "path")),
+)
+
 "Parse the model's action object into a concrete `AbstractAction`."
 function parseAction(obj)::AbstractAction
     kind = getstr(obj, "action", "")
-    kind == "send" && return SendAction(getstr(obj, "code"),
-                                         lowercase(getstr(obj, "target", "main")))
-    kind == "parallel" && return ParallelAction(_parallelSends(obj))
-    kind == "type" && return TypeAction(getstr(obj, "keys"))
-    kind == "newTerminal" && return NewTerminalAction("")
-    kind == "newChat" && return NewChatAction(getstr(obj, "reason"))
-    kind == "splitTerminal" && return SplitTerminalAction(
-        getstr(obj, "reason"), getstr(obj, "orientation", "vertical"))
-    kind == "closeSplit" && return CloseSplitAction()
-    kind == "compact" && return CompactAction()
-    kind == "wait" &&
-        return WaitAction(clamp(Float64(get(obj, :seconds, 1.0)), 0.1, 10.0))
-    kind == "interrupt" && return InterruptAction(getstr(obj, "reason"))
-    kind == "feedback" && return FeedbackAction(getstr(obj, "title", "Flooty Agent"),
-                                                getstr(obj, "body"),
-                                                getstr(obj, "kind", "info"))
-    kind == "done" && return DoneAction(getstr(obj, "summary"))
-    kind == "workspaceList" && return WorkspaceListAction()
-    kind == "workspaceRead" && return WorkspaceReadAction(
-        getstr(obj, "folder_id"), getstr(obj, "path"))
-    kind == "workspaceWrite" && return WorkspaceWriteAction(
-        getstr(obj, "folder_id"), getstr(obj, "path"), getstr(obj, "content"))
-    kind == "workspaceSearch" && return WorkspaceSearchAction(
-        getstr(obj, "query"),
-        isempty(getstr(obj, "folder_id")) ? nothing : getstr(obj, "folder_id"))
-    (kind == "mcp" || kind == "mcpCall") && return MCPAction(
-        getstr(obj, "tool"),
-        _mcp_arguments(obj))
-    (kind == "openFile" || kind == "open") && return OpenFileAction(
-        getstr(obj, "folder_id"), getstr(obj, "path"))
-    (kind == "spawnchild" || kind == "spawnChild" || kind == "spawn_child" || kind == "child") &&
-        return SpawnChildAction(
-            String(getstr(obj, "session_type", getstr(obj, "type", getstr(obj, "kind", "chat")))),
-            String(getstr(obj, "task", "")),
-            String(getstr(obj, "path", "")))
-    (kind == "spawnsibling" || kind == "spawnSibling" || kind == "spawn_sibling" || kind == "sibling") &&
-        return SpawnSiblingAction(
-            String(getstr(obj, "session_type", getstr(obj, "type", getstr(obj, "kind", "editor")))),
-            String(getstr(obj, "task", "")),
-            String(getstr(obj, "path", "")))
-    (kind == "switchEditorTab" || kind == "editorTab") && return SwitchEditorTabAction(
-        getstr(obj, "path"))
-    return UnknownAction(kind)
+    build = get(ACTION_PARSERS, kind, nothing)
+    return build === nothing ? UnknownAction(kind) : build(obj)::AbstractAction
 end
 
 

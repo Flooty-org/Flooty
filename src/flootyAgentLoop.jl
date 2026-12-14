@@ -84,8 +84,8 @@ and nothing else (no markdown fence):
 {"action":"openFile","folder_id":"<uuid-optional>","path":"<relative-or-absolute>"}   open a file in the editor so the user can SEE it (use whenever the user mentions a file that is not already open — do this before/instead of only reading it; path resolves across ALL workspace folders, and a bare filename is searched everywhere, so folder_id is optional)
 {"action":"switchEditorTab","path":"<path from EDITOR TABS>"}   activate an already-open editor tab (you see the open tabs in EDITOR TABS)
 {"action":"spawnChild","session_type":"chat|terminal|editor","task":"<task for the child>","path":"<file for editor child>"}   commission a CHILD/subagent session with its OWN context/action space and a status/advice channel back to you; its edits and summary reach you as parent notes
-{"action":"spawnSibling","session_type":"editor|chat|terminal","task":"<shared task>","path":"<file for editor sibling>"}   spawn a SIBLING beside this session under the SAME parent, sharing the workspace folders; use when you want to open an editor for the same workspace and keep working in it yourself (not a subagent with its own context)
-CHILD vs SIBLING: child = delegated subagent with rewritten context/task and a report-back channel; sibling = another session under your parent sharing your workspace (e.g. editor beside a terminal); prefer spawnSibling to open a file for the user to see.
+{"action":"spawnSibling","session_type":"editor|chat|terminal","task":"<shared task>","path":"<file for editor sibling>"}   spawn a SIBLING interface of THIS compound session (e.g. editor beside the terminal), sharing its pane space and workspace folders; use when you want to open a file for the user to see and keep driving the same task yourself
+CHILD vs SIBLING: child = delegated subagent with rewritten context/task and a report-back channel; sibling = another interface of the SAME compound session (e.g. editor beside a terminal, sharing its folder grants and space); prefer spawnSibling to open a file for the user to see.
 {"action":"feedback","title":"<t>","body":"<b>","kind":"info|warn|interrupt"}
 {"action":"done","summary":"<what was accomplished>"}
 WORKSPACE ROOT: the root follows the terminal cwd until your FIRST prompt. On that first prompt the current directory is pinned as the root. After pinning, do not move the root; if you need another directory, request it and it will appear in the workspace attention pane for human approval.
@@ -1930,11 +1930,11 @@ function performAction!(ctx::LoopContext, action::SpawnSiblingAction,
     detail = "could not spawn sibling (no parent session)"
     ok = false
     if current !== nothing
-        # A sibling shares the CURRENT session's parent AND workspace: e.g. an
-        # editor beside a terminal, looking at the same granted folders.
-        parent_id = try getproperty(current, :parent) catch; nothing end
-        shared_parent = parent_id === nothing ? nothing : sessionForId(String(parent_id))
-        shared_parent === nothing && (shared_parent = ensureRootChatSession!())
+        # A sibling belongs to the SAME compound session: the terminal's editor
+        # sits beside its chat/workspace interfaces under the terminal itself,
+        # sharing its pane area and its granted folders. Using the grandparent
+        # here launched it as an unrelated, separate session.
+        shared_parent = current
         target = lowercase(strip(String(action.session_type)))
         kind = isempty(target) ? :editor : _spawn_kind(target)
         sibling = spawn_session!(Val(kind), String(shared_parent.id);

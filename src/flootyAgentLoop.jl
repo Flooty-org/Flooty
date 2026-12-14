@@ -1757,7 +1757,25 @@ function performAction!(ctx::LoopContext, action::WorkspaceSearchAction,
     _offthread() do
         key = _workspaceKey(ctx.sess)
         loopTool(ctx, "workspaceSearch", action.query)
-        ok, matches = searchWorkspaceFiles(key, action.query, action.folder_id)
+        # Remote/SSH workspaces must be searched ON THE REMOTE HOST: a local
+        # walkdir of a remote path finds nothing even when the folder is granted.
+        sid = sessionIdFor(ctx.sess)
+        remote = try
+            remoteWorkspaceCall(sid, "workspaceSearchFiles",
+                Dict{String,Any}("query" => String(action.query)))
+        catch
+            nothing
+        end
+        if remote isa AbstractDict && get(remote, "success", false) === true
+            hits = get(remote, "files", Any[])
+            matches = Dict{String,String}[
+                Dict("folder_id" => String(get(h, "folder_id", "")),
+                     "file" => String(get(h, "path", get(h, "file", ""))))
+                for h in hits if h isa AbstractDict]
+            ok = true
+        else
+            ok, matches = searchWorkspaceFiles(key, action.query, action.folder_id)
+        end
         if !ok
             workspaceToolPermissionRequest!(key, action.folder_id, "read",
                                             string("agent needs read access to search for ", action.query))

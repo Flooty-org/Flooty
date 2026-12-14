@@ -735,9 +735,32 @@ end
 
 function remoteWorkspaceCall(session_id::AbstractString, op::AbstractString, payload;
                              timeout::Real = 3.0)
-    id = String(session_id)
-    bridge = lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
-        get(REMOTE_WORKSPACE_BRIDGES, id, nothing)
+    # Bridges are registered under the TERMINAL session key (TerminalSession.id)
+    # but callers often pass the JULIA session id (sessionIdFor(repl)) — they can
+    # differ. Try every known alias before giving up, then the last bridge.
+    key = String(session_id)
+    aliases = String[key]
+    sess = sessionForId(key)
+    if sess !== nothing
+        try push!(aliases, _workspaceKey(sess)) catch end
+        if sess isa TerminalSession && sess.repl !== nothing
+            try push!(aliases, sessionIdFor(sess.repl)) catch end
+            try push!(aliases, _workspaceKey(sess.repl)) catch end
+        end
+    end
+    bridge = nothing
+    lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
+        for alias in aliases
+            b = get(REMOTE_WORKSPACE_BRIDGES, alias, nothing)
+            if b !== nothing && !b.failed[]
+                bridge = b
+                break
+            end
+        end
+        if bridge === nothing && !isempty(LAST_REMOTE_WORKSPACE_ID[])
+            b = get(REMOTE_WORKSPACE_BRIDGES, LAST_REMOTE_WORKSPACE_ID[], nothing)
+            b !== nothing && !b.failed[] && (bridge = b)
+        end
     end
     (bridge === nothing || bridge.failed[]) && return nothing
     request = JSON.json(Dict("op" => String(op), "payload" => payload))

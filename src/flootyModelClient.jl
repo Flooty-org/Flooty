@@ -989,10 +989,35 @@ end
 const MODEL_BY_SESSION = IdDict{Any,AgentModelConfig}()
 const MODEL_BY_SESSION_LOCK = ReentrantLock()
 
+# An EXPLICIT "no model" choice is different from "never chose": the latter
+# adopts the first reachable P2P model, the former must stay off (no default).
+const NO_MODEL_SESSIONS = Set{Any}()
+const NO_MODEL_SESSIONS_LOCK = ReentrantLock()
+
+function markNoModel!(sess, on::Bool)
+    lock(NO_MODEL_SESSIONS_LOCK) do
+        on ? push!(NO_MODEL_SESSIONS, sess) : delete!(NO_MODEL_SESSIONS, sess)
+    end
+    return nothing
+end
+
+isNoModel(sess)::Bool = lock(NO_MODEL_SESSIONS_LOCK) do
+    sess in NO_MODEL_SESSIONS
+end
+
 "Model configuration for `sess`: its own choice, else the process default."
 function sessionModelConfig(sess)::AgentModelConfig
     cfg = lock(MODEL_BY_SESSION_LOCK) do
         get(MODEL_BY_SESSION, sess, AGENT_CONFIG[])
+    end
+    if isNoModel(sess)
+        # Chosen OFF: keep actorModel empty (makeCompleteFn then no-ops) and do
+        # not silently adopt a default for this tab.
+        return AgentModelConfig(baseUrl = cfg.baseUrl, actorModel = "",
+                                monitorModel = cfg.monitorModel,
+                                decisionModel = cfg.decisionModel, apiKey = cfg.apiKey,
+                                reasoningField = cfg.reasoningField,
+                                maxOutputTokens = cfg.maxOutputTokens)
     end
     if isempty(strip(cfg.actorModel))
         # Nothing chosen yet: adopt the first reachable P2P model (no cloud
@@ -1037,6 +1062,7 @@ end
 "Pin `sess` to `model` (name from the picker); returns the config in force."
 function setSessionModel!(sess, model::AbstractString)::AgentModelConfig
     name = canonicalAgentModelName(model)
+    markNoModel!(sess, isempty(strip(name)))
     base = sessionModelConfig(sess)
     spec = resolveProviderForModel(name)
     if spec === nothing
@@ -1076,6 +1102,7 @@ end
 
 "Drop `sess`'s per-tab choice (teardown); no-op when it never had one."
 function forgetSessionModel!(sess)
+    markNoModel!(sess, false)
     lock(MODEL_BY_SESSION_LOCK) do
         pop!(MODEL_BY_SESSION, sess, nothing)
     end

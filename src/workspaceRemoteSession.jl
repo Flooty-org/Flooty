@@ -803,20 +803,14 @@ function serve_workspace_bridge(input = stdin, output = stdout)
             _remote_model_state(tid)
         elseif op == "setModel"
             wanted = String(get(payload, "model", ""))
-            if isempty(wanted)
-                _remote_model_state(tid)
-            else
-                selectAgentModel(wanted, "")
-                merge(_remote_model_state(tid), (current = wanted,))
-            end
+            # Empty is an EXPLICIT off, not a no-op: apply it so the remote
+            # driver stops using a model instead of silently keeping its old one.
+            selectAgentModel(wanted, "")
+            merge(_remote_model_state(tid), (current = wanted,))
         elseif op == "setMonitorModel"
             wanted = String(get(payload, "model", ""))
-            if isempty(wanted)
-                _remote_model_state(tid)
-            else
-                selectMonitorModel(wanted, "")
-                merge(_remote_model_state(tid), (monitor = wanted,))
-            end
+            selectMonitorModel(wanted, "")
+            merge(_remote_model_state(tid), (monitor = wanted,))
         elseif op == "workspaceState"
             workspaceUIState(tid)
         elseif op == "workspaceFiles"

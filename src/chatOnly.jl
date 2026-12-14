@@ -23,6 +23,12 @@ other text:
 {"action":"terminal","task":"<precise instruction for the terminal agent>"}
 To open a separate chat session, reply with exactly one JSON object:
 {"action":"chat","name":"<short name>"}
+To spawn ANOTHER session type beside this chat (sharing its workspace/layout),
+reply with exactly one JSON object:
+{"action":"spawnSibling","session_type":"terminal|chat|editor|browser|pdf|filetree","task":"<optional task>","path":"<file/url for the new session>"}
+To delegate work to a CHILD subagent session of any type (own context, reports back), reply:
+{"action":"spawnChild","session_type":"terminal|chat|editor|browser|pdf|filetree","task":"<precise task for the child>","path":"<file/url for the new session>"}
+Prefer spawnSibling when the user should SEE the new session beside this chat; prefer spawnChild when it should work independently and report back.
 To open a workspace file in the editor (so the user can see it), reply with
 exactly one JSON object:
 {"action":"openFile","path":"<path relative to any workspace folder, or a bare filename>"}
@@ -127,6 +133,27 @@ function chatWorkspaceSearchReply(sess, parsed)
 end
 
 """
+    chatSpawnReply(sess, parsed) -> String
+
+Spawn a child/sibling session of any type from this chat session. The new
+session attaches under THIS chat session (sibling = shared main-session surface,
+child = delegated subagent with a report-back channel).
+"""
+function chatSpawnReply(sess, parsed)
+    base = strip(parsed.text)
+    prefix = isempty(base) ? "" : base * "\n\n"
+    rel = parsed.kind === :spawn_sibling ? :sibling : :child
+    child = spawnRelativeSession!(sess; relation = rel,
+        kind = Symbol(lowercase(strip(String(parsed.session_type)))),
+        task = parsed.task, path = parsed.path, name = parsed.name)
+    child === nothing &&
+        return prefix * "I could not spawn that session."
+    return prefix * (rel === :sibling ?
+        "Opened a sibling session beside this chat (" * String(child.id) * ")." :
+        "Commissioned a child session (" * String(child.id) * "); it will report back here.")
+end
+
+"""
     parseChatReply(reply) -> (kind, text, task)
 
 The chat driver may answer in prose, in `{"reply": …}`, or with the terminal tool
@@ -207,6 +234,18 @@ function parseChatReply(reply::AbstractString)
                     path = "",
                     folder_id = "",
                     line = 0)
+        end
+        if kind in ("spawnchild", "spawn_child", "child", "spawnsibling", "spawn_sibling", "sibling")
+            rel = kind in ("spawnsibling", "spawn_sibling", "sibling") ? :spawn_sibling : :spawn_child
+            stype = String(getstr(act, "session_type", getstr(act, "type", rel === :spawn_sibling ? "editor" : "chat")))
+            return (kind = rel,
+                    text = String(getstr(act, "reply", "")),
+                    task = String(getstr(act, "task", "")),
+                    name = String(getstr(act, "name", "")),
+                    path = String(getstr(act, "path", getstr(act, "file", ""))),
+                    folder_id = String(getstr(act, "folder_id", "")),
+                    line = 0,
+                    session_type = stype)
         end
         if kind in ("openfile", "open")
             p = String(getstr(act, "path", ""))
@@ -455,6 +494,8 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
                 shown = chatSwitchTabReply(sess, parsed, wv)
             elseif parsed.kind === :workspace_search
                 shown = chatWorkspaceSearchReply(sess, parsed)
+            elseif parsed.kind === :spawn_child || parsed.kind === :spawn_sibling
+                shown = chatSpawnReply(sess, parsed)
             elseif parsed.kind === :open_file
                 shown = chatOpenFileReply(sess, parsed)
             else

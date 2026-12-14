@@ -77,6 +77,8 @@ Reply with EXACTLY ONE JSON object and nothing else:
 {"action":"setDocument","content":"<the ENTIRE new document>"}   replace all text
 {"action":"save"}                                                persist + compile + refresh PDF
 {"action":"gotoLine","line":<1-based line number>}                move the user's caret there
+{"action":"spawnSibling","session_type":"terminal|chat|editor|browser|pdf|filetree","task":"<optional task>","path":"<file/url>"}  spawn a sibling interface of THIS session, sharing its space/workspace
+{"action":"spawnChild","session_type":"terminal|chat|editor|browser|pdf|filetree","task":"<precise task>","path":"<file/url>"}  delegate to a child subagent session (own context, reports back)
 {"action":"reply","text":"<answer to the user>"}                  answer, still open
 {"action":"done","summary":"<what happened>"}                     finish the task
 
@@ -143,6 +145,14 @@ function parseTypstAction(reply::AbstractString)
         return (kind = :comment, line = firstLine, text = String(getstr(act, "body", getstr(act, "text", ""))),
                 path = String(getstr(act, "path", "")), end_line = lastLine,
                 parent_id = String(getstr(act, "parent_id", getstr(act, "parent", ""))))
+    elseif kind == "spawnchild" || kind == "spawn_child" || kind == "child"
+        return (kind = :spawnChild, line = 0, text = String(getstr(act, "task", "")),
+                path = String(getstr(act, "path", "")),
+                end_line = 0, parent_id = String(getstr(act, "session_type", getstr(act, "type", "chat"))))
+    elseif kind == "spawnsibling" || kind == "spawn_sibling" || kind == "sibling"
+        return (kind = :spawnSibling, line = 0, text = String(getstr(act, "task", "")),
+                path = String(getstr(act, "path", "")),
+                end_line = 0, parent_id = String(getstr(act, "session_type", getstr(act, "type", "editor"))))
     elseif kind == "reply"
         return (kind = :chat, line = 0, text = String(getstr(act, "text", get(act, "reply", ""))))
     elseif kind == "done"
@@ -361,6 +371,16 @@ function typstTurnFor!(sess::TypstSession, wv, text::AbstractString,
                     end
                     detail = "caret line " * string(n)
                     toolOk = true
+                elseif parsed.kind === :spawnChild || parsed.kind === :spawnSibling
+                    rel = parsed.kind === :spawnSibling ? :sibling : :child
+                    child = spawnRelativeSession!(sess; relation = rel,
+                        kind = _spawn_kind(parsed.parent_id), task = parsed.text, path = parsed.path)
+                    if child === nothing
+                        detail = "could not spawn " * String(parsed.parent_id) * " " * String(rel)
+                        toolOk = false
+                    else
+                        detail = "spawned " * String(parsed.parent_id) * " " * String(rel) * " " * String(child.id)
+                    end
                 elseif parsed.kind === :chat || parsed.kind === :done
                     finalText = strip(String(parsed.text))
                     complete = true
@@ -481,6 +501,8 @@ and nothing else:
 {"action":"switchTab","path":"<open tab path>","line":<optional 1-based>}  switch to an already-open editor tab (the EDITOR VIEW lists them under EDITOR TABS), optionally jumping to a line — use this to visit a comment's file, e.g. switchTab to a comment's path then gotoLine
 {"action":"openFile","path":"<relative/absolute/bare filename>","folder_id":"<optional>"}  open a workspace file in a new tab (resolves across ALL workspace folders; bare filenames are searched everywhere)
 {"action":"workspaceSearch","query":"<string>"}                   search workspace file CONTENTS for a string; the TOOL RESULT lists folder_id + path matches — openFile the hits to inspect them
+{"action":"spawnSibling","session_type":"terminal|chat|editor|browser|pdf|filetree","task":"<optional task>","path":"<file/url>"}  spawn a sibling interface of THIS session, sharing its space/workspace
+{"action":"spawnChild","session_type":"terminal|chat|editor|browser|pdf|filetree","task":"<precise task>","path":"<file/url>"}  delegate to a child subagent session (own context, reports back)
 {"action":"reply","text":"<answer to the user>"}                  answer, still open
 {"action":"done","summary":"<what happened>"}                     finish the task
 
@@ -715,6 +737,16 @@ function editorTurnFor!(sess::FlootyEditor.EditorSession, wv, text::AbstractStri
                             push!(lines, "  " * string(get(h, "folder_id", "?")) * ": " * string(get(h, "file", "?")))
                         end
                         detail = "matches (folder_id: path — openFile to inspect):\n" * join(lines, "\n")
+                    end
+                elseif parsed.kind === :spawnChild || parsed.kind === :spawnSibling
+                    rel = parsed.kind === :spawnSibling ? :sibling : :child
+                    child = spawnRelativeSession!(sess; relation = rel,
+                        kind = _spawn_kind(parsed.parent_id), task = parsed.text, path = parsed.path)
+                    if child === nothing
+                        detail = "could not spawn " * String(parsed.parent_id) * " " * String(rel)
+                        toolOk = false
+                    else
+                        detail = "spawned " * String(parsed.parent_id) * " " * String(rel) * " " * String(child.id)
                     end
                 elseif parsed.kind === :chat || parsed.kind === :done
                     finalText = strip(String(parsed.text))

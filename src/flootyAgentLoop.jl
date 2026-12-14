@@ -1942,6 +1942,112 @@ end
 "Unknown session type: no spawn."
 spawn_session!(::Val, host_id::AbstractString; kwargs...) = nothing
 
+"Browser session under `host_id`; `task`/`path` may carry the URL."
+function spawn_session!(::Val{:browser}, host_id::AbstractString;
+                        task::AbstractString = "", path::AbstractString = "",
+                        name::AbstractString = "", workspace_key::AbstractString = "")
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    before = Set(String.(host.children))
+    url = !isempty(String(task)) ? String(task) : (!isempty(String(path)) ? String(path) : "about:blank")
+    launchBrowserSession!(String(host_id); url = url,
+        name = isempty(String(name)) ? "browser" : String(name))
+    _spawned_child(host, before)
+end
+
+"PDF session under `host_id`; `path`/`task` may carry a .pdf path."
+function spawn_session!(::Val{:pdf}, host_id::AbstractString;
+                        task::AbstractString = "", path::AbstractString = "",
+                        name::AbstractString = "", workspace_key::AbstractString = "")
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    before = Set(String.(host.children))
+    pdfpath = !isempty(String(path)) ? String(path) : String(task)
+    launchPdfSession!(String(host_id); path = pdfpath,
+        name = isempty(String(name)) ? "PDF" : String(name))
+    _spawned_child(host, before)
+end
+
+"File-tree session under `host_id`."
+function spawn_session!(::Val{:filetree}, host_id::AbstractString;
+                        task::AbstractString = "", path::AbstractString = "",
+                        name::AbstractString = "", workspace_key::AbstractString = "")
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    before = Set(String.(host.children))
+    launchFileTreeSession!(String(host_id);
+        name = isempty(String(name)) ? "File tree" : String(name))
+    _spawned_child(host, before)
+end
+
+spawn_session!(::Val{:canvas}, host_id::AbstractString; kwargs...) =
+    _spawn_canvas_session(host_id; kwargs...)
+spawn_session!(::Val{:world}, host_id::AbstractString; kwargs...) =
+    _spawn_canvas_session(host_id; renderer = :world, kwargs...)
+spawn_session!(::Val{:targets}, host_id::AbstractString; kwargs...) =
+    _spawn_canvas_session(host_id; renderer = :targets, kwargs...)
+spawn_session!(::Val{:space}, host_id::AbstractString; kwargs...) =
+    _spawn_canvas_session(host_id; renderer = :space, kwargs...)
+spawn_session!(::Val{:contextspace}, host_id::AbstractString; kwargs...) =
+    _spawn_canvas_session(host_id; renderer = :space, kwargs...)
+function _spawn_canvas_session(host_id::AbstractString;
+                               task::AbstractString = "", path::AbstractString = "",
+                               name::AbstractString = "", workspace_key::AbstractString = "",
+                               renderer::Symbol = :canvas)
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    before = Set(String.(host.children))
+    launchCanvasSession!(String(host_id); path = String(path),
+        name = isempty(String(name)) ? "Canvas" : String(name), renderer = renderer)
+    _spawned_child(host, before)
+end
+
+"SSH terminal under `host_id`; `task`/`path` carries user@host."
+function spawn_session!(::Val{:ssh}, host_id::AbstractString;
+                        task::AbstractString = "", path::AbstractString = "",
+                        name::AbstractString = "", workspace_key::AbstractString = "")
+    host = sessionForId(String(host_id))
+    host === nothing && return nothing
+    target = strip(!isempty(String(task)) ? String(task) : String(path))
+    isempty(target) && return nothing
+    before = Set(String.(host.children))
+    launchChatTerminal!(target; parent_id = String(host_id), cmd = `ssh $target`)
+    _spawned_child(host, before)
+end
+
+"""
+    spawnRelativeSession!(current; relation, kind, task, path, name) -> child
+
+THE generic spawn entry point for every agent (terminal, chat, editor, ...):
+`relation` is `:child` (subagent: rewritten task + report-back channel) or
+`:sibling` (another interface of the SAME compound session, sharing its pane
+space, chat rail and workspace grants). `kind` selects the session type via
+`spawn_session!` dispatch. Any current session type may host any kind.
+"""
+function spawnRelativeSession!(current;
+                               relation::Symbol = :child, kind::Symbol = :chat,
+                               task::AbstractString = "", path::AbstractString = "",
+                               name::AbstractString = "")
+    host = current isa AbstractSession ? current :
+        (try sessionForId(String(getproperty(current, :id))) catch; nothing end)
+    host === nothing && return nothing
+    child = spawn_session!(Val(kind), String(host.id); task = String(task),
+        path = String(path), name = String(name),
+        workspace_key = relation === :sibling ? _workspaceKey(host) : "")
+    child === nothing && return nothing
+    if relation === :child
+        commissionChildSession!(host, child; task = String(task), name = String(name))
+    else
+        if !isempty(strip(String(task)))
+            steerSession!(String(child.id), "task", String(task))
+        end
+        notifyParentOfChild!(child, "sibling",
+            "spawned sibling (" * String(kind) * ") under " * String(host.id) *
+            (isempty(strip(String(task))) ? "" : " — " * first(String(task), 160)))
+    end
+    return child
+end
+
 function performAction!(ctx::LoopContext, action::SpawnSiblingAction,
                         ::TerminalSnapshot)::Symbol
     loopTool(ctx, "spawnSibling", action.session_type * ": " * first(action.task, 120))
@@ -1949,22 +2055,16 @@ function performAction!(ctx::LoopContext, action::SpawnSiblingAction,
     detail = "could not spawn sibling (no parent session)"
     ok = false
     if current !== nothing
-        # A sibling belongs to the SAME compound session: the terminal's editor
-        # sits beside its chat/workspace interfaces under the terminal itself,
-        # sharing its pane area and its granted folders. Using the grandparent
-        # here launched it as an unrelated, separate session.
-        shared_parent = current
+        # A sibling is another interface of THIS compound session (shared pane
+        # space, chat and workspace), whatever type the current session is.
         target = lowercase(strip(String(action.session_type)))
         kind = isempty(target) ? :editor : _spawn_kind(target)
-        sibling = spawn_session!(Val(kind), String(shared_parent.id);
+        sibling = spawnRelativeSession!(current; relation = :sibling, kind = kind,
             task = action.task, path = action.path,
-            name = isempty(action.path) ? "" : basename(action.path),
-            workspace_key = _workspaceKey(ctx.sess))
+            name = isempty(action.path) ? "" : basename(action.path))
         if sibling !== nothing
-            commissionChildSession!(shared_parent, sibling; task = action.task,
-                name = isempty(action.path) ? target : basename(action.path))
             detail = "spawned " * target * " SIBLING " * String(sibling.id) *
-                     " under " * String(shared_parent.id) * " (shared workspace)"
+                     " under " * String(current.id) * " (shared workspace/chat)"
             ok = true
         else
             detail = "could not spawn " * target * " sibling"
@@ -1985,12 +2085,10 @@ function performAction!(ctx::LoopContext, action::SpawnChildAction,
     if parent !== nothing
         target = lowercase(strip(String(action.session_type)))
         kind = in(target, ("", "child")) ? :chat : _spawn_kind(target)
-        child = spawn_session!(Val(kind), String(parent.id);
+        child = spawnRelativeSession!(parent; relation = :child, kind = kind,
             task = action.task, path = action.path,
             name = isempty(action.path) ? "" : basename(action.path))
         if child !== nothing
-            commissionChildSession!(parent, child; task = action.task,
-                                    name = isempty(action.path) ? target : basename(action.path))
             detail = "spawned " * target * " child " * String(child.id) *
                      " with task/advice channel"
             ok = true

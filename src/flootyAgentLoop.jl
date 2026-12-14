@@ -1780,7 +1780,7 @@ end
 function performAction!(ctx::LoopContext, action::OpenFileAction,
                         ::TerminalSnapshot)::Symbol
     key = _workspaceKey(ctx.sess)
-    sid = string(ctx.sess.id)
+    sid = sessionIdFor(ctx.sess)   # ReplSession has no .id field (FieldError killed every driver openFile)
     loopTool(ctx, "openFile", string(action.folder_id, ":", action.path))
     openPath = String(action.path)
     content = ""

@@ -1426,6 +1426,22 @@ function searchWorkspaceFiles(key::AbstractString, query::AbstractString, folder
     folders = folderId === nothing ?
         [get(ws.folders, id, nothing) for id in ws.folder_order] :
         [folderById(ws, folderId)]
+    folders = [f for f in folders if f !== nothing]
+    if folderId === nothing && isempty(folders)
+        # Fresh chat-only workspace: search folders registered on ANY
+        # workspace (same fallback as readWorkspaceFileAnyFolder).
+        seen = Set{String}()
+        lock(WORKSPACE_STATE_LOCK) do
+            for other in values(WORKSPACES)
+                for f in values(other.folders)
+                    p = String(f.path)
+                    p in seen && continue
+                    push!(seen, p)
+                    push!(folders, f)
+                end
+            end
+        end
+    end
     out = Dict{String,String}[]
     for folder in folders
         folder === nothing && continue

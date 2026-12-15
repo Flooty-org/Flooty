@@ -324,14 +324,16 @@ seed), and queue `task` as the first commission. Returns `(sess, id)`.
 function launchChatTerminal!(task::AbstractString = "";
                              name::AbstractString = "agent",
                              cmd::Cmd = DEFAULT_CMD,
-                             parent_id::AbstractString = "")
+                             parent_id::AbstractString = "",
+                             relation::AbstractString = "")
     FlootyPTYLayer.activeTerminalUiWebview() === nothing && return nothing
     # waitPrompt=false: the page path cannot block (and prompt detection is
     # flaky for some shells); the agent's own wait/atPrompt guard covers the
     # few hundred ms before the shell is ready.
     sess = startReplSession(cmd; waitPrompt = false)
     id = FlootyPTYLayer.adoptSessionTerminal!(sess; name = String(name),
-                                              parent_session = parent_id)
+                                              parent_session = parent_id,
+                                              relation = String(relation))
     # Adoption does not fire the creation hook; the hook is what attaches the
     # monitor + standing agent and seeds THIS conversation into the session.
     FlootyPTYLayer.runSessionTerminalHooks!(sess; parent_id = parent_id)

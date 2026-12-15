@@ -1905,7 +1905,8 @@ _spawned_child(host, before::Set{String}) =
 "Editor session under `host_id`, optionally sharing another session's workspace."
 function spawn_session!(::Val{:editor}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "", workspace_key::AbstractString = "")
+                        name::AbstractString = "", workspace_key::AbstractString = "",
+                        relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
     before = Set(String.(host.children))
@@ -1920,7 +1921,8 @@ spawn_session!(::Val{:typst}, host_id::AbstractString; kwargs...) =
 "Chat session under `host_id`."
 function spawn_session!(::Val{:chat}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "", workspace_key::AbstractString = "")
+                        name::AbstractString = "", workspace_key::AbstractString = "",
+                        relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
     before = Set(String.(host.children))
@@ -1931,11 +1933,13 @@ end
 "Terminal session under `host_id`, commissioned with `task`."
 function spawn_session!(::Val{:terminal}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "", workspace_key::AbstractString = "")
+                        name::AbstractString = "", workspace_key::AbstractString = "",
+                        relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
     before = Set(String.(host.children))
-    launchChatTerminal!(String(task); parent_id = String(host_id))
+    launchChatTerminal!(String(task); parent_id = String(host_id),
+                        relation = String(relation))
     _spawned_child(host, before)
 end
 
@@ -1945,7 +1949,8 @@ spawn_session!(::Val, host_id::AbstractString; kwargs...) = nothing
 "Browser session under `host_id`; `task`/`path` may carry the URL."
 function spawn_session!(::Val{:browser}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "", workspace_key::AbstractString = "")
+                        name::AbstractString = "", workspace_key::AbstractString = "",
+                        relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
     before = Set(String.(host.children))
@@ -1958,7 +1963,8 @@ end
 "PDF session under `host_id`; `path`/`task` may carry a .pdf path."
 function spawn_session!(::Val{:pdf}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "", workspace_key::AbstractString = "")
+                        name::AbstractString = "", workspace_key::AbstractString = "",
+                        relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
     before = Set(String.(host.children))
@@ -1971,7 +1977,8 @@ end
 "File-tree session under `host_id`."
 function spawn_session!(::Val{:filetree}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "", workspace_key::AbstractString = "")
+                        name::AbstractString = "", workspace_key::AbstractString = "",
+                        relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
     before = Set(String.(host.children))
@@ -1993,6 +2000,7 @@ spawn_session!(::Val{:contextspace}, host_id::AbstractString; kwargs...) =
 function _spawn_canvas_session(host_id::AbstractString;
                                task::AbstractString = "", path::AbstractString = "",
                                name::AbstractString = "", workspace_key::AbstractString = "",
+                               relation::Symbol = :child,
                                renderer::Symbol = :canvas)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
@@ -2005,13 +2013,15 @@ end
 "SSH terminal under `host_id`; `task`/`path` carries user@host."
 function spawn_session!(::Val{:ssh}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "", workspace_key::AbstractString = "")
+                        name::AbstractString = "", workspace_key::AbstractString = "",
+                        relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
     target = strip(!isempty(String(task)) ? String(task) : String(path))
     isempty(target) && return nothing
     before = Set(String.(host.children))
-    launchChatTerminal!(target; parent_id = String(host_id), cmd = `ssh $target`)
+    launchChatTerminal!(target; parent_id = String(host_id),
+                        relation = String(relation), cmd = `ssh $target`)
     _spawned_child(host, before)
 end
 
@@ -2033,7 +2043,8 @@ function spawnRelativeSession!(current;
     host === nothing && return nothing
     child = spawn_session!(Val(kind), String(host.id); task = String(task),
         path = String(path), name = String(name),
-        workspace_key = relation === :sibling ? _workspaceKey(host) : "")
+        workspace_key = relation === :sibling ? _workspaceKey(host) : "",
+        relation = relation)
     child === nothing && return nothing
     if relation === :child
         commissionChildSession!(host, child; task = String(task), name = String(name))

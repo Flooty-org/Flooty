@@ -1250,10 +1250,16 @@ function _safeJoin(root::AbstractString, rel::AbstractString)
     return nothing
 end
 
-function readWorkspaceFile(key::AbstractString, folderId::Union{AbstractString,UUID}, filePath::AbstractString; maxBytes::Integer = 65536)
-    ws = ensureWorkspace!(key)
-    folder = folderById(ws, folderId)
-    folder === nothing && return (false, "")
+"""
+    _readFileInFolder(folder, filePath; maxBytes) -> (ok, content)
+
+Read `filePath` inside ONE folder object (permission + containment checked
+against that folder). Exists so cross-workspace fallback folders — which do
+not belong to the caller's workspace — can still be read; resolving them via
+`readWorkspaceFile(key, folder.id, ...)` looked the id up in the CALLER's
+workspace and always missed.
+"""
+function _readFileInFolder(folder, filePath::AbstractString; maxBytes::Integer = 65536)
     hasFolderPermission(folder, :read) || return (false, "Folder is locked or read permission is disabled")
     target = isabspath(filePath) ? abspath(String(filePath)) : _safeJoin(folder.path, String(filePath))
     target === nothing && return (false, "Path is outside the folder")
@@ -1268,6 +1274,13 @@ function readWorkspaceFile(key::AbstractString, folderId::Union{AbstractString,U
     catch err
         return (false, sprint(showerror, err))
     end
+end
+
+function readWorkspaceFile(key::AbstractString, folderId::Union{AbstractString,UUID}, filePath::AbstractString; maxBytes::Integer = 65536)
+    ws = ensureWorkspace!(key)
+    folder = folderById(ws, folderId)
+    folder === nothing && return (false, "")
+    return _readFileInFolder(folder, filePath; maxBytes = maxBytes)
 end
 
 """
@@ -1312,7 +1325,7 @@ function readWorkspaceFileAnyFolder(key::AbstractString, filePath::AbstractStrin
     # 1) Exact joins, preferred folder first.
     for folder in ordered
         hasFolderPermission(folder, :read) || continue
-        ok, content = readWorkspaceFile(key, string(folder.id), String(filePath);
+        ok, content = _readFileInFolder(folder, String(filePath);
                                         maxBytes = 2_000_000)
         ok || continue
         ab = isabspath(filePath) ? abspath(String(filePath)) :
@@ -1354,7 +1367,7 @@ function readWorkspaceFileAnyFolder(key::AbstractString, filePath::AbstractStrin
         end
     end
     best === nothing && return (false, "", "")
-    ok, content = readWorkspaceFile(key, string(best[2].id), best[3];
+    ok, content = _readFileInFolder(best[2], best[3];
                                     maxBytes = 2_000_000)
     ok || return (false, "", "")
     return (true, content, joinpath(String(best[2].path), best[3]))

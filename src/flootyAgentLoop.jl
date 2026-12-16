@@ -2842,6 +2842,17 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                     loopSay(ctx, "[stop] " * finalText)
                     break
                 end
+                if isempty(strip(rawShown)) && isempty(strip(thinking))
+                    # Backend returned NOTHING (peer gone / model error):
+                    # steering hints cannot fix a call that never answered,
+                    # so stop at once instead of spinning unparseable turns.
+                    finalText = "Model returned no output — the backend may be " *
+                                "unavailable (check model/peer in the model picker). " *
+                                "No command was run."
+                    ctx.result.summary = finalText
+                    loopSay(ctx, "[stop] " * finalText)
+                    break
+                end
                 isempty(strip(rawShown)) && (rawShown = String(reply))
                 # Generic local models regularly answer in prose instead of a
                 # Flooty action JSON object. Fall back to rendering that reply

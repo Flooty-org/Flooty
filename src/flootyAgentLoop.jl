@@ -2384,6 +2384,11 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
     # burns maxTurns with zero steering. Same 3-strike contract, own counter:
     # reset on every parse success so one bad reply never kills a good run.
     unparseStreak = 0
+    # EMPTY-REPLY guard: backend returned nothing at all (peer gone / model
+    # error). Retried with exponential backoff (1s, 2s, 4s, 8s); steering
+    # hints cannot fix a call that never answered, so after 4 retries the
+    # run stops cleanly instead of spinning unparseable turns.
+    emptyStreak = 0
     reasoningProbeUsed = false
     function finalReport!(ctx, reason)
         prompt = "HARNESS: the tool budget is exhausted (" * reason *
@@ -2843,10 +2848,25 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                     break
                 end
                 if isempty(strip(rawShown)) && isempty(strip(thinking))
-                    # Backend returned NOTHING (peer gone / model error):
+                    # Backend returned NOTHING (peer gone / model error).
+                    # Retry with exponential backoff 1s/2s/4s/8s (4 retries);
                     # steering hints cannot fix a call that never answered,
-                    # so stop at once instead of spinning unparseable turns.
-                    finalText = "Model returned no output — the backend may be " *
+                    # so after the retries stop cleanly instead of spinning
+                    # unparseable turns to maxTurns.
+                    emptyStreak += 1
+                    if emptyStreak <= 4
+                        delay = 2.0^(emptyStreak - 1)
+                        loopSay(ctx, "[retry] empty model reply — retrying in " *
+                                     "$(delay)s (attempt $emptyStreak/4)")
+                        try
+                            withDriverCancel(ctx, () -> sleep(delay))
+                        catch
+                        end
+                        ctx.result.turns += 1
+                        continue
+                    end
+                    finalText = "Model returned no output after 4 retries " *
+                                "(1s/2s/4s/8s backoff) — the backend may be " *
                                 "unavailable (check model/peer in the model picker). " *
                                 "No command was run."
                     ctx.result.summary = finalText
@@ -2919,6 +2939,7 @@ function runAgentLoop!(sess::ReplSession, task::AbstractString;
                 continue
             end
             unparseStreak = 0                     # parse recovered — reset guard
+            emptyStreak = 0                       # non-empty reply — reset retry guard
             clearAgentParseFailure!(ctx.sess)
 
             kind = getstr(action, "action", "")

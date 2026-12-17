@@ -887,6 +887,88 @@ function _unwatchFolderTree!(folder::WorkspaceFolder; maxDepth::Int = 4)
     return nothing
 end
 
+# ---- remote folder polling watcher ---------------------------------------
+# Provider (SSH) folders have no local FolderMonitor. Poll remote mtimes
+# over SSH and fire the same workspace_file_change! events the local
+# watcher fires, so panels AND open editor documents refresh alike.
+const _REMOTE_WATCHERS = Dict{String,Task}()
+const _REMOTE_WATCH_LOCK = ReentrantLock()
+
+function _remoteFolderSnapshot(provider, root::AbstractString)
+    q = "'" * replace(String(root), "'" => "'\\''") * "'"
+    remoteCmd = "find $q -maxdepth 4 -type f -printf '%T@ %P\\n' 2>/dev/null | head -400"
+    out = try
+        read(Cmd(`ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new $(provider.remote) $remoteCmd`), String)
+    catch
+        return nothing
+    end
+    snap = Dict{String,Float64}()
+    for line in split(out, '\n')
+        parts = split(line, ' '; limit = 2)
+        length(parts) == 2 || continue
+        mt = tryparse(Float64, parts[1])
+        mt === nothing && continue
+        snap[String(parts[2])] = mt
+    end
+    return snap
+end
+
+function _watchRemoteFolderTree!(key::AbstractString, folder::WorkspaceFolder, provider)
+    fid = string(folder.id)
+    lock(_REMOTE_WATCH_LOCK) do
+        haskey(_REMOTE_WATCHERS, fid) && return nothing
+        _REMOTE_WATCHERS[fid] = @async begin
+            prev = _remoteFolderSnapshot(provider, folder.path)
+            while true
+                sleep(3.0)
+                cur = _remoteFolderSnapshot(provider, folder.path)
+                cur === nothing && continue
+                if prev !== nothing
+                    changed = false
+                    for (rel, mt) in cur
+                        old = get(prev, rel, nothing)
+                        if old === nothing
+                            workspace_file_change!(String(key), fid, rel, "created")
+                            changed = true
+                        elseif old != mt
+                            workspace_file_change!(String(key), fid, rel, "modified")
+                            changed = true
+                        end
+                    end
+                    for rel in keys(prev)
+                        if !haskey(cur, rel)
+                            workspace_file_change!(String(key), fid, rel, "deleted")
+                            changed = true
+                        end
+                    end
+                    if changed
+                        lock(REMOTE_TREE_LOCK) do
+                            for k in collect(keys(REMOTE_TREE_CACHE))
+                                startswith(k, fid * "|") && delete!(REMOTE_TREE_CACHE, k)
+                            end
+                        end
+                    end
+                end
+                prev = cur
+            end
+        end
+    end
+    return nothing
+end
+
+function _unwatchRemoteFolderTree!(folder::WorkspaceFolder)
+    fid = string(folder.id)
+    lock(_REMOTE_WATCH_LOCK) do
+        task = pop!(_REMOTE_WATCHERS, fid, nothing)
+        task === nothing && return nothing
+        try
+            schedule(task, InterruptException(); error = true)
+        catch
+        end
+    end
+    return nothing
+end
+
 function workspace_file_change!(key::AbstractString, folderId::AbstractString, path::AbstractString, action::AbstractString)
     lock(_FOLDER_STATS_LOCK) do
         push!(_FOLDER_STATS_DIRTY, String(folderId))
@@ -1157,6 +1239,7 @@ function addWorkspaceFolder!(key::AbstractString, path::AbstractString; name = "
             readonly = Bool(readonly),
             permissions = copy(DEFAULT_FOLDER_PERMISSIONS))
         registerWorkspaceProvider!(folder.id, provider)
+        _watchRemoteFolderTree!(key, folder, provider)
         return folder
     end
     expanded = abspath(expanduser(String(path)))
@@ -1187,6 +1270,7 @@ function removeWorkspaceFolder!(key::AbstractString, folderId::Union{AbstractStr
     folder = folderById(ws, fid)
     folder === nothing && return false
     _unwatchFolderTree!(folder)
+    _unwatchRemoteFolderTree!(folder)
     _clearAttention!(folder.id)
     lock(WORKSPACE_DECISIONS_LOCK) do
         for operation in (:read, :write, :execute)

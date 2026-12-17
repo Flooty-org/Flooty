@@ -222,16 +222,19 @@ function remoteWorkspaceRead(provider::RemoteSSHWorkspaceProvider, root::Abstrac
         return ok ? (true, String(content)) : (false, String(content))
     end
     clean = strip(String(path))
-    _remote_under(String(root), clean) || return (false, "path is outside the remote folder")
+    # Callers pass folder-RELATIVE paths; normalize under root before the
+    # containment check (raw relative paths always failed it).
+    target = abspath(isabspath(clean) ? clean : joinpath(String(root), clean))
+    _remote_under(String(root), target) || return (false, "path is outside the remote folder")
     sizeOut = try
-        _ssh(provider, ["sh", "-c", _sh_quote("wc -c < \"\$1\""), "sh", clean])
+        _ssh(provider, ["sh", "-c", _sh_quote("wc -c < \"\$1\""), "sh", target])
     catch err
         return (false, sprint(showerror, err))
     end
     size = try parse(Int, strip(sizeOut)) catch; -1 end
     size >= 0 && size > maxBytes && return (false, "file too large: $size bytes")
     data = try
-        _ssh(provider, ["sh", "-c", _sh_quote("head -c $(Int(maxBytes) + 1) -- \"\$1\""), "sh", clean])
+        _ssh(provider, ["sh", "-c", _sh_quote("head -c $(Int(maxBytes) + 1) -- \"\$1\""), "sh", target])
     catch err
         return (false, sprint(showerror, err))
     end
@@ -247,12 +250,13 @@ function remoteWorkspaceWrite(provider::RemoteSSHWorkspaceProvider, root::Abstra
         return ok ? (true, relpath(String(path), String(root))) : (false, String(info))
     end
     clean = strip(String(path))
-    _remote_under(String(root), clean) || return (false, "path is outside the remote folder")
+    target = abspath(isabspath(clean) ? clean : joinpath(String(root), clean))
+    _remote_under(String(root), target) || return (false, "path is outside the remote folder")
     try
-        _ssh(provider, ["mkdir", "-p", "--", _sh_quote(dirname(clean))])
-        _ssh_write(provider, ["sh", "-c", _sh_quote("cat > \"\$1\""), "sh", clean], content)
+        _ssh(provider, ["mkdir", "-p", "--", _sh_quote(dirname(target))])
+        _ssh_write(provider, ["sh", "-c", _sh_quote("cat > \"\$1\""), "sh", target], content)
     catch err
         return (false, sprint(showerror, err))
     end
-    return (true, relpath(clean, String(root)))
+    return (true, relpath(target, String(root)))
 end

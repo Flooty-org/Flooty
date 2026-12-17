@@ -108,6 +108,43 @@ Base.@kwdef mutable struct FileTreeSession <: AbstractPanelSession
     created_at::Float64 = time()
 end
 
+"""
+Top-level empty container: parent of compound sessions, owns no panels
+and no driver. The phantom pane is its only UI. First launch from empty
+creates a CompoundSession child (template-driven).
+"""
+Base.@kwdef mutable struct EmptySession <: AbstractSession
+    id::String = string("empty-", uuid4())
+    kind::Symbol = :empty
+    parent::Union{Nothing,String} = nothing
+    children::Vector{String} = String[]
+    interfaces::Vector{Symbol} = Symbol[:phantom]
+    layout::Symbol = :empty
+    status::String = "idle"
+    created_at::Float64 = time()
+end
+
+"""
+Compound session: an ordered sibling group with a driver and a template.
+Child of EmptySession (top compound) or of a session in a parent compound
+(nested compound = child session, inset in the parent's center). Siblings
+are its children; chat/workspace siblings are the sharable facets bound to
+`driver_session_id`. Templates declare siblings+driver+facets explicitly
+(no hidden defaults beyond the named default template).
+"""
+Base.@kwdef mutable struct CompoundSession <: AbstractSession
+    id::String = string("compound-", uuid4())
+    kind::Symbol = :compound
+    parent::Union{Nothing,String} = nothing
+    children::Vector{String} = String[]
+    driver_session_id::String = ""
+    template::String = "chat+workspace"
+    interfaces::Vector{Symbol} = Symbol[:chat, :workspace]
+    layout::Symbol = :compound
+    status::String = "idle"
+    created_at::Float64 = time()
+end
+
 const SESSIONS = Dict{String,Any}()
 const SESSIONS_LOCK = ReentrantLock()
 const CHAT_SESSION = Ref{Union{Nothing,ChatSession}}(nothing)
@@ -159,6 +196,8 @@ function registerTerminalSession!(repl; parent_id::Union{Nothing,AbstractString}
             return held
         end
         parent = parent_id === nothing || isempty(parent_id) ? nothing : String(parent_id)
+        # First launch from empty: create the top compound and parent here.
+        parent === nothing && (parent = String(ensureTopCompound!().id))
         ts = TerminalSession(id = id, parent = parent, repl = repl,
                              kind = :terminal, remote = String(remote))
         SESSIONS[id] = ts
@@ -383,6 +422,62 @@ end
 
 rootChatSession() = CHAT_SESSION[]
 
+const EMPTY_SESSION = Ref{Union{Nothing,EmptySession}}(nothing)
+const TOP_COMPOUND = Ref{Union{Nothing,CompoundSession}}(nothing)
+
+"Create (once) and return the top-level empty container session."
+function ensureEmptySession!()
+    s = EMPTY_SESSION[]
+    s === nothing || return s
+    s = registerSession!(EmptySession())
+    EMPTY_SESSION[] = s
+    return s
+end
+
+emptySession() = EMPTY_SESSION[]
+topCompoundSession() = TOP_COMPOUND[]
+
+"""
+    ensureTopCompound!() -> CompoundSession
+
+Create (once) the top compound under Empty from the default template
+`chat+workspace`: the root ChatSession becomes its driver sibling and a
+WorkspaceSession sibling is added. Called lazily on first launch from
+empty (root-chat creation via ensureRootChatSession! callers that need a
+compound, and first parentless terminal spawns) — never at boot, so an
+empty container stays truly empty (phantom only) until first launch.
+"""
+function ensureTopCompound!()
+    c = TOP_COMPOUND[]
+    c !== nothing && return c
+    empty = ensureEmptySession!()
+    chat = ensureRootChatSession!()
+    c = registerSession!(CompoundSession(parent = empty.id,
+                                         driver_session_id = String(chat.id),
+                                         template = "chat+workspace"))
+    try
+        setParent!(String(chat.id), String(c.id))
+    catch
+        try chat.parent = c.id catch end
+    end
+    registerSession!(WorkspaceSession(parent = c.id))
+    TOP_COMPOUND[] = c
+    return c
+end
+
+"Nearest CompoundSession ancestor of `sess` (itself included), or nothing."
+function compoundOf(sess)
+    cur = sess
+    for _ in 1:32
+        cur === nothing && return nothing
+        cur isa CompoundSession && return cur
+        pid = try getproperty(cur, :parent) catch; nothing end
+        pid === nothing && return nothing
+        cur = sessionForId(String(pid))
+    end
+    return nothing
+end
+
 # ---- traces / steering ------------------------------------------------------
 "An observation from one interface's monitor (advisory, never an action)."
 struct SessionTrace
@@ -511,7 +606,7 @@ function sessionInterfaces(sess)
     end
 end
 
-isCompoundSession(sess) = length(sessionInterfaces(sess)) > 1
+isCompoundSession(sess) = sess isa CompoundSession
 
 "Siblings of a session: other children of the same parent, or utility edges."
 function sessionSiblings(sess)

@@ -331,12 +331,13 @@ function launchChatTerminal!(task::AbstractString = "";
     # flaky for some shells); the agent's own wait/atPrompt guard covers the
     # few hundred ms before the shell is ready.
     sess = startReplSession(cmd; waitPrompt = false)
+    pid = isempty(String(parent_id)) ? String(ensureTopCompound!().id) : String(parent_id)
     id = FlootyPTYLayer.adoptSessionTerminal!(sess; name = String(name),
-                                              parent_session = parent_id,
+                                              parent_session = pid,
                                               relation = String(relation))
     # Adoption does not fire the creation hook; the hook is what attaches the
     # monitor + standing agent and seeds THIS conversation into the session.
-    FlootyPTYLayer.runSessionTerminalHooks!(sess; parent_id = parent_id)
+    FlootyPTYLayer.runSessionTerminalHooks!(sess; parent_id = pid)
     text = strip(String(task))
     isempty(text) || pushAssistPrompt!(sess, text)
     return (sess = sess, id = id)

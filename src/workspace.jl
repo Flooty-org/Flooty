@@ -1879,6 +1879,7 @@ function workspaceUIState(session_id::AbstractString = "")
     folders = listWorkspaceFolderInfosForUI(key)
     summary = workspaceSummary(key; infos = folders)
     root = _workspaceRoot(key)
+    comp = compoundOf(sess)
     return (success = true,
             workspace_id = string(ws.id),
             name = ws.name,
@@ -1886,6 +1887,10 @@ function workspaceUIState(session_id::AbstractString = "")
             layout = string(layout.kind),
             interfaces = String[String(x) for x in sessionInterfaces(sess)],
             compound = isCompoundSession(sess),
+            empty_id = EMPTY_SESSION[] === nothing ? "" : EMPTY_SESSION[].id,
+            compound_id = comp === nothing ? "" : comp.id,
+            driver_session_id = comp === nothing ? "" : comp.driver_session_id,
+            compound_template = comp === nothing ? "" : comp.template,
             workspace_visible = FlootyLayout.workspaceVisible(layout),
             terminal = FlootyLayout.terminalVisible(layout),
             root_folder_id = root === nothing ? "" : root.folder_id,

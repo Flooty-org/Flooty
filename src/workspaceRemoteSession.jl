@@ -586,7 +586,9 @@ function registerRemoteWorkspaceSession!(sess; key::AbstractString = _workspaceK
                 name = basename(String(home)), added_by = WORKSPACE_OWNER_ID[],
                 recursive = true, readonly = false,
                 permissions = copy(FlootyWorkspaces.DEFAULT_FOLDER_PERMISSIONS))
-            registerWorkspaceProvider!(folder.id, _remoteProviderFor(sess, home; remote_override = remote))
+            provider = _remoteProviderFor(sess, home; remote_override = remote)
+            registerWorkspaceProvider!(folder.id, provider)
+            _watchRemoteFolderTree!(key, folder, provider)
             lock(WORKSPACE_ROOTS_LOCK) do
                 WORKSPACE_ROOTS[String(key)] = WorkspaceRootState(string(folder.id), String(home), false)
             end
@@ -594,7 +596,9 @@ function registerRemoteWorkspaceSession!(sess; key::AbstractString = _workspaceK
         else
             for f in values(ws.folders)
                 (!isdir(f.path) && startswith(f.path, String(home))) || continue
-                registerWorkspaceProvider!(f.id, _remoteProviderFor(sess, home; remote_override = remote))
+                provider = _remoteProviderFor(sess, home; remote_override = remote)
+                registerWorkspaceProvider!(f.id, provider)
+                _watchRemoteFolderTree!(key, f, provider)
             end
         end
         return nothing

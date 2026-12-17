@@ -894,9 +894,26 @@ end
 const _REMOTE_WATCHERS = Dict{String,Task}()
 const _REMOTE_WATCH_LOCK = ReentrantLock()
 
-function _remoteFolderSnapshot(provider, root::AbstractString)
-    q = "'" * replace(String(root), "'" => "'\\''") * "'"
-    remoteCmd = "find $q -maxdepth 4 -type f -printf '%T@ %P\\n' 2>/dev/null | head -400"
+# Absolute paths currently open in any editor (tracked from editor
+# open/select events). The remote poll stats ONLY these files — a full
+# recursive find over a home folder truncates arbitrarily (head -400)
+# and misses the very files being edited.
+const _OPEN_EDITOR_FILES = Set{String}()
+const _OPEN_EDITOR_LOCK = ReentrantLock()
+
+function trackOpenEditorFile!(path::AbstractString)
+    p = strip(String(path))
+    isempty(p) && return nothing
+    lock(_OPEN_EDITOR_LOCK) do
+        push!(_OPEN_EDITOR_FILES, abspath(p))
+    end
+    return nothing
+end
+
+function _remoteOpenFilesSnapshot(provider, folder, paths::Vector{String})
+    isempty(paths) && return Dict{String,Float64}()
+    quoted = join(map(p -> "'" * replace(p, "'" => "'\\''") * "'", paths), " ")
+    remoteCmd = "stat -c '%Y %n' -- $quoted 2>/dev/null"
     out = try
         read(Cmd(`ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new $(provider.remote) $remoteCmd`), String)
     catch
@@ -918,15 +935,22 @@ function _watchRemoteFolderTree!(key::AbstractString, folder::WorkspaceFolder, p
     lock(_REMOTE_WATCH_LOCK) do
         haskey(_REMOTE_WATCHERS, fid) && return nothing
         _REMOTE_WATCHERS[fid] = @async begin
-            prev = _remoteFolderSnapshot(provider, folder.path)
+            prev = nothing
             while true
                 sleep(3.0)
-                cur = _remoteFolderSnapshot(provider, folder.path)
+                paths = lock(_OPEN_EDITOR_LOCK) do
+                    [p for p in _OPEN_EDITOR_FILES if _remote_under(String(folder.path), p)]
+                end
+                cur = _remoteOpenFilesSnapshot(provider, folder, paths)
+                if get(ENV, "FLOOTY_WATCH_LOG", "") == "1"
+                    @info "[watch] folder=$(folder.path) tracked=$(length(paths)) snap=$(cur === nothing ? "fail" : length(cur)) prev=$(prev === nothing ? "nil" : length(prev))"
+                end
                 cur === nothing && continue
                 if prev !== nothing
                     changed = false
-                    for (rel, mt) in cur
-                        old = get(prev, rel, nothing)
+                    for (p, mt) in cur
+                        old = get(prev, p, nothing)
+                        rel = relpath(p, String(folder.path))
                         if old === nothing
                             workspace_file_change!(String(key), fid, rel, "created")
                             changed = true
@@ -935,10 +959,13 @@ function _watchRemoteFolderTree!(key::AbstractString, folder::WorkspaceFolder, p
                             changed = true
                         end
                     end
-                    for rel in keys(prev)
-                        if !haskey(cur, rel)
-                            workspace_file_change!(String(key), fid, rel, "deleted")
+                    for p in keys(prev)
+                        if !haskey(cur, p)
+                            workspace_file_change!(String(key), fid, relpath(p, String(folder.path)), "deleted")
                             changed = true
+                            lock(_OPEN_EDITOR_LOCK) do
+                                delete!(_OPEN_EDITOR_FILES, p)
+                            end
                         end
                     end
                     if changed

@@ -411,6 +411,7 @@ function editorEventHandler(kind::AbstractString, session_id::AbstractString, pa
         ok || return JSON.json(Dict("success" => false, "error" => String(info)))
         written = abspath(String(info))
         FlootyEditor.set_file!(editor, written; read_content = false, allow_missing = true)
+        trackOpenEditorFile!(written)
         FlootyEditor.set_content!(editor, content; source = "viewer")
         FlootyEditor.mark_saved!(editor; path = written)
         if project !== nothing
@@ -428,6 +429,7 @@ function editorEventHandler(kind::AbstractString, session_id::AbstractString, pa
         requested = strip(String(get(payload, :path, get(payload, "path", ""))))
         candidate = isabspath(requested) ? requested :
                     joinpath(project === nothing ? editor.project_root : project.project_root, requested)
+        trackOpenEditorFile!(candidate)  # before read: remote paths fail local read below
         ok, content = _read_editor_file!(editor, candidate)
         ok || return JSON.json(Dict("success" => false, "error" => String(content)))
         FlootyEditor.set_file!(editor, candidate; read_content = false, allow_missing = true)
@@ -449,6 +451,7 @@ function editorEventHandler(kind::AbstractString, session_id::AbstractString, pa
         content = String(get(payload, :content, get(payload, "content", "")))
         if !isempty(requested)
             FlootyEditor.set_file!(editor, requested; read_content = false, allow_missing = true)
+            trackOpenEditorFile!(requested)
         end
         FlootyEditor.set_content!(editor, content; source = "viewer")
         return nothing
@@ -702,6 +705,9 @@ function launchEditorSession!(parent_id::AbstractString = "";
         FlootyEditor.mark_saved!(editor; path = editor.path)
     end
     registerSession!(editor)
+    if !isempty(String(editor.path))
+        trackOpenEditorFile!(String(editor.path))
+    end
     if parent isa AbstractSession
         push!(parent.children, editor.id)
     end

@@ -21,6 +21,7 @@ When the user asks you to run commands, edit files, drive a REPL, test, build,
 install, or otherwise use a terminal, reply with exactly one JSON object and no
 other text:
 {"action":"terminal","task":"<precise instruction for the terminal agent>"}
+To work on an EXISTING terminal sibling instead of launching a new one, add its id from the COMPOUND roster in context: {"action":"terminal","session_id":"<id>","task":"..."}
 To open a separate chat session, reply with exactly one JSON object:
 {"action":"chat","name":"<short name>"}
 To spawn ANOTHER session type beside this chat (sharing its workspace/layout),
@@ -201,6 +202,7 @@ function parseChatReply(reply::AbstractString)
                 return (kind = :terminal,
                         text = String(getstr(act, "reply", "")),
                         task = task,
+                        session_id = String(getstr(act, "session_id", "")),
                         name = "")
             end
         end
@@ -312,6 +314,21 @@ function newChatSessionHandler(parent_id::AbstractString, name::AbstractString,
                                root::Bool)
     root && return newRootChatSession!(name)
     return launchChildChat!(parent_id; name = isempty(name) ? "Chat" : name)
+end
+
+"Bring a session's pane to front in the window (best-effort UI focus)."
+function focusSessionInWindow(wv, session_id::AbstractString)
+    wv === nothing && return nothing
+    script = "(function(){var id=" * JSON.json(String(session_id)) *
+             "; for (var k in terminals) { if (terminals[k].juliaId === id) " *
+             "{ if (typeof switchToTerminal === 'function') switchToTerminal(k); break; } }})();"
+    try
+        FlootyPTYLayer.Webviews.dispatch(wv) do
+            FlootyPTYLayer.Webviews.eval!(wv, script)
+        end
+    catch
+    end
+    return nothing
 end
 
 """
@@ -482,13 +499,34 @@ function chatTurnFor!(sess::ChatSession, wv, text::AbstractString,
             if parsed.kind === :terminal
                 task = strip(parsed.task)
                 isempty(task) && (task = strip(text))
-                launched = launchChatTerminal!(task; parent_id = sess.id)
-                shown = if launched === nothing
-                    "I could not open a terminal (no window is available)."
-                else
+                # Driver targeting: an existing terminal sibling in the same
+                # compound gets the task directly (its agent takes over);
+                # anything else launches a new terminal as before.
+                targetId = String(get(parsed, :session_id, ""))
+                target = isempty(strip(targetId)) ? nothing : sessionForId(targetId)
+                sameCompound = false
+                if target isa TerminalSession && target.repl !== nothing
+                    tc = compoundOf(target)
+                    sc = compoundOf(sess)
+                    sameCompound = (tc !== nothing && sc !== nothing && tc === sc) ||
+                                   (try String(target.parent) == String(sess.id) catch; false end)
+                end
+                if sameCompound
+                    pushAssistPrompt!(target.repl, task)
+                    focusSessionInWindow(wv, target.id)
                     base = strip(parsed.text)
-                    isempty(base) ? "Opening a terminal — the agent is taking over." :
-                                    base * "\n\nOpening a terminal — the agent is taking over."
+                    shown = isempty(base) ?
+                            "Working on terminal $(first(String(target.id), 8)) — its agent is taking over." :
+                            base * "\n\nWorking on terminal $(first(String(target.id), 8)) — its agent is taking over."
+                else
+                    launched = launchChatTerminal!(task; parent_id = sess.id)
+                    shown = if launched === nothing
+                        "I could not open a terminal (no window is available)."
+                    else
+                        base = strip(parsed.text)
+                        isempty(base) ? "Opening a terminal — the agent is taking over." :
+                                        base * "\n\nOpening a terminal — the agent is taking over."
+                    end
                 end
             elseif parsed.kind === :chat_session
                 child = launchChildChat!(sess.id; name = parsed.name)

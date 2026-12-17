@@ -2041,7 +2041,15 @@ function spawnRelativeSession!(current;
     host = current isa AbstractSession ? current :
         (try sessionForId(String(getproperty(current, :id))) catch; nothing end)
     host === nothing && return nothing
-    child = spawn_session!(Val(kind), String(host.id); task = String(task),
+    # Siblings parent under the COMPOUND directly (same-frame peers the
+    # driver agent works on), not under the requesting session. The
+    # requesting session stays the workspace_key source for sharing.
+    siblingHost = host
+    if relation === :sibling
+        comp = compoundOf(host)
+        comp !== nothing && (siblingHost = comp)
+    end
+    child = spawn_session!(Val(kind), String(siblingHost.id); task = String(task),
         path = String(path), name = String(name),
         workspace_key = relation === :sibling ? _workspaceKey(host) : "",
         relation = relation)
@@ -2055,6 +2063,15 @@ function spawnRelativeSession!(current;
         notifyParentOfChild!(child, "sibling",
             "spawned sibling (" * String(kind) * ") under " * String(host.id) *
             (isempty(strip(String(task))) ? "" : " — " * first(String(task), 160)))
+    end
+    # Architectural context attach: the new session starts oriented in the
+    # compound hierarchy (roster + workspace folders), not with task alone.
+    packet = try compoundContextPacket(host) catch; "" end
+    if !isempty(packet)
+        try
+            pushMonitorNote!(child, "CONTEXT:\n" * packet; source = :parent)
+        catch
+        end
     end
     return child
 end

@@ -196,8 +196,13 @@ function registerTerminalSession!(repl; parent_id::Union{Nothing,AbstractString}
             return held
         end
         parent = parent_id === nothing || isempty(parent_id) ? nothing : String(parent_id)
-        # First launch from empty: create the top compound and parent here.
-        parent === nothing && (parent = String(ensureTopCompound!().id))
+        # First launch from empty: the top compound exists from the first
+        # terminal onward; parentless and root-adopting terminals alike
+        # parent under it (thread adoption keys off the hook's pid, above).
+        comp = ensureTopCompound!()
+        if parent === nothing || parent == comp.driver_session_id
+            parent = String(comp.id)
+        end
         ts = TerminalSession(id = id, parent = parent, repl = repl,
                              kind = :terminal, remote = String(remote))
         SESSIONS[id] = ts
@@ -476,6 +481,115 @@ function compoundOf(sess)
         cur = sessionForId(String(pid))
     end
     return nothing
+end
+
+"Driver session of a compound (resolved from driver_session_id), or nothing."
+driverSession(comp::CompoundSession) = sessionForId(comp.driver_session_id)
+driverSessionFor(sess) = (c = compoundOf(sess); c === nothing ? nothing : driverSession(c))
+
+"Ordered siblings of a compound, driver first."
+function compoundSiblings(comp::CompoundSession)
+    out = Any[]
+    for id in comp.children
+        s = sessionForId(String(id))
+        s === nothing && continue
+        push!(out, s)
+    end
+    drv = driverSession(comp)
+    if drv !== nothing
+        filter!(s -> s !== drv, out)
+        pushfirst!(out, drv)
+    end
+    return out
+end
+
+"One roster line: kind/id/status (+ remote, path/url, terminal tail)."
+function siblingRosterLine(s, me = nothing)
+    kind = try String(s.kind) catch; String(nameof(typeof(s))) end
+    st = try String(s.status) catch; "" end
+    extra = ""
+    if s isa TerminalSession
+        isempty(strip(String(s.remote))) || (extra *= " remote=$(s.remote)")
+        tail = try
+            t = FlootyPTYLayer.tailText(s.repl.tail)
+            ls = [strip(x) for x in split(t, '\n') if !isempty(strip(x))]
+            isempty(ls) ? "" : join(ls[max(1, end - 3):end], " | ")
+        catch
+            ""
+        end
+        isempty(tail) || (extra *= " tail: " * first(tail, 240))
+    elseif hasproperty(s, :path) && !isempty(try String(s.path) catch; "" end)
+        extra *= " path=$(s.path)"
+    elseif hasproperty(s, :url) && !isempty(try String(s.url) catch; "" end)
+        extra *= " url=$(first(String(s.url), 80))"
+    end
+    you = (me !== nothing && s === me) ? " (you)" : ""
+    return "- $kind $(s.id) status=$st$extra$you"
+end
+
+"""
+    compoundRosterContext(sess) -> String
+
+Driver-visible roster of the session's compound for prompt context. The
+driver agent (usually the chat session) sees every sibling, its state,
+and terminal tails, and can work on siblings directly (targeted actions)
+or spawn new ones. Empty when the session is in no compound.
+"""
+function compoundRosterContext(sess)
+    comp = compoundOf(sess)
+    comp === nothing && return ""
+    drv = driverSession(comp)
+    isDriver = drv !== nothing && String(drv.id) == String(sess.id)
+    header = isDriver ?
+             "COMPOUND (you are the DRIVER agent for compound $(comp.id)):" :
+             "COMPOUND (driver=$(comp.driver_session_id)):"
+    lines = String[header]
+    for s in compoundSiblings(comp)
+        push!(lines, siblingRosterLine(s, sess))
+    end
+    if isDriver
+        push!(lines, "Work on an existing terminal sibling with " *
+                     "{\"action\":\"terminal\",\"session_id\":\"<id above>\",\"task\":\"...\"}; " *
+                     "spawnSibling/spawnChild for new sessions; openFile/switchTab act in editor siblings.")
+    end
+    return join(lines, "\n")
+end
+
+"""
+    compoundContextPacket(sess) -> String
+
+Context attached to a spawned sibling/child at spawn time (roster +
+workspace folders), so the new session's agent starts oriented in the
+compound hierarchy instead of with a bare task string.
+"""
+function compoundContextPacket(sess)
+    lines = String[]
+    comp = compoundOf(sess)
+    if comp !== nothing
+        push!(lines, "COMPOUND $(comp.id) template=$(comp.template) driver=$(comp.driver_session_id):")
+        for s in compoundSiblings(comp)
+            push!(lines, siblingRosterLine(s, sess))
+        end
+    else
+        sibs = sessionSiblings(sess)
+        if !isempty(sibs)
+            push!(lines, "SIBLINGS:")
+            for s in sibs
+                push!(lines, siblingRosterLine(s, sess))
+            end
+        end
+    end
+    try
+        infos = listWorkspaceFolderInfos(_workspaceKey(sess))
+        paths = String[]
+        for i in infos
+            p = try String(i.path) catch; "" end
+            isempty(p) || push!(paths, p)
+        end
+        isempty(paths) || push!(lines, "WORKSPACE FOLDERS: " * join(paths, ", "))
+    catch
+    end
+    return join(lines, "\n")
 end
 
 # ---- traces / steering ------------------------------------------------------
@@ -1018,6 +1132,8 @@ function chatTurnMessages(sess::ChatSession)::Vector{OllamaMessage}
     end
     isempty(gpuNote) || push!(msgs, OllamaMessage(
         role = "system", content = "CURRENT GPU STATE: " * gpuNote))
+    roster = try compoundRosterContext(sess) catch; "" end
+    isempty(roster) || push!(msgs, OllamaMessage(role = "system", content = roster))
     for n in takeParentNotes!(sess.id)
         push!(msgs, OllamaMessage(role = "user", content = "STEER: " * n))
     end

@@ -239,20 +239,24 @@ end
 "Create a BrowserSession (child of `parent_id`, or the root chat when empty)."
 function launchBrowserSession!(parent_id::AbstractString = "";
                                url::AbstractString = "about:blank",
-                               name::AbstractString = "browser")
+                               name::AbstractString = "browser",
+                               relation::AbstractString = "")
     root = ensureRootChatSession!()
-    parent = isempty(parent_id) ? nothing : sessionForId(parent_id)
+    req = String(parent_id)
+    mapped = spawnParentId(req, String(relation))
+    parent = isempty(mapped) ? nothing : sessionForId(mapped)
+    ui_parent = uiParentForSpawn(req, String(relation), mapped)
     sess = registerSession!(BrowserSession(
         parent = parent === nothing ? nothing : parent.id,
         url = String(url)))
-    if parent isa AbstractSession
+    if parent isa AbstractSession && !(sess.id in parent.children)
         push!(parent.children, sess.id)
     end
     wv = FlootyPTYLayer.activeTerminalUiWebview()
     if wv !== nothing
         FlootyPTYLayer.addBrowserTabUi(
             wv, sess.id, String(name), String(url);
-            root_id = root.id, parent_id = parent === nothing ? "" : parent.id)
+            root_id = root.id, parent_id = String(ui_parent))
         @async begin
             sleep(0.4)
             try
@@ -268,9 +272,10 @@ end
 
 "The UI chooser's browser spawner."
 newBrowserSessionHandler(parent_id::AbstractString, url::AbstractString,
-                         name::AbstractString) =
+                         name::AbstractString, relation::AbstractString = "") =
     launchBrowserSession!(parent_id; url = isempty(url) ? "about:blank" : url,
-                          name = isempty(name) ? "browser" : name)
+                          name = isempty(name) ? "browser" : name,
+                          relation = String(relation))
 
 "The page's URL bar: keep the session's current URL in sync."
 function browserNavigateHandler(session_id::AbstractString, url::AbstractString)

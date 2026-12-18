@@ -218,6 +218,11 @@ function registerTerminalSession!(repl; parent_id::Union{Nothing,AbstractString}
             end
             p0
         end
+        # Explicit child/sibling edges under an ordinary session belong to
+        # that session's nested compound (own driver chat + own workspace).
+        if (rel == "child" || rel == "sibling") && parent !== nothing
+            parent = spawnParentId(parent, rel)
+        end
         ts = TerminalSession(id = id, parent = parent, repl = repl,
                              kind = :terminal, remote = String(remote),
                              relation = rel)
@@ -502,6 +507,79 @@ function ensureTopCompound!()
     registerSession!(WorkspaceSession(parent = c.id))
     TOP_COMPOUND[] = c
     return c
+end
+
+"""
+    ensureChildCompound!(parent) -> CompoundSession
+
+Return the nested compound session under `parent` (creating it once): a
+CompoundSession whose parent is the ordinary session `parent`, with its own
+driver ChatSession and WorkspaceSession siblings. Child/sibling spawns under
+`parent` attach to this compound, so they share their own chat/workspace only
+with each other — never with the parent compound.
+"""
+function ensureChildCompound!(parent)
+    # A nested child compound lives inside the top compound's tree.
+    ensureTopCompound!()
+    lock(SESSIONS_LOCK) do
+        pid = String(parent.id)
+        for cid in parent.children
+            c = sessionForId(String(cid))
+            c isa CompoundSession && return c
+        end
+        q = registerSession!(CompoundSession(parent = pid,
+                                             template = "chat+workspace"))
+        d = registerSession!(ChatSession(parent = String(q.id), layout = :chat))
+        q.driver_session_id = String(d.id)
+        registerSession!(WorkspaceSession(parent = String(q.id)))
+        return q
+    end
+end
+
+"""
+    spawnParentId(parent_id, relation) -> String
+
+Resolve the backend container for a spawn: child/sibling edges under an
+ordinary session are routed into that session's nested compound; edges from
+a compound attach directly to it. Other relations/legacy keep the given id.
+"""
+function spawnParentId(parent_id::AbstractString, relation::AbstractString)
+    rel = lowercase(strip(String(relation)))
+    pid = String(parent_id)
+    (rel == "child" || rel == "sibling") || return pid
+    if isempty(pid)
+        return rel == "sibling" ? String(ensureTopCompound!().id) : ""
+    end
+    p = sessionForId(pid)
+    p === nothing && return pid
+    p isa EmptySession && return pid
+    return p isa CompoundSession ? String(p.id) : String(ensureChildCompound!(p).id)
+end
+
+"""
+    uiParentForSpawn(requested, relation, mapped) -> String
+
+Frontend tree parent for a spawn. The page groups nested siblings under the
+requesting session (or under the parent of a nested compound); top-level
+compound spawns remain parented to the compound.
+"""
+function uiParentForSpawn(requested::AbstractString, relation::AbstractString,
+                          mapped::AbstractString)
+    req = String(requested)
+    rel = lowercase(strip(String(relation)))
+    if (rel == "child" || rel == "sibling") && !isempty(req)
+        r = sessionForId(req)
+        if r isa CompoundSession
+            if r.parent !== nothing
+                pp = sessionForId(String(r.parent))
+                pp isa EmptySession && return String(r.id)
+                return String(r.parent)
+            end
+            return String(r.id)
+        end
+        return req
+    end
+    return isempty(req) ? String(mapped) : req
 end
 
 "Nearest CompoundSession ancestor of `sess` (itself included), or nothing."

@@ -27,7 +27,8 @@ function register_document_ui_bindings!(bridge)
         newTypstSessionHandler(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id")),
             _workspace_ui_str(payload, :path, _workspace_ui_str(payload, "path")),
-            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")))
+            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
+            _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         JSON.json(UiResult())
     end)
 
@@ -36,7 +37,8 @@ function register_document_ui_bindings!(bridge)
         newFileTreeSessionHandler(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id")),
             _workspace_ui_str(payload, :folder_id, _workspace_ui_str(payload, "folder_id")),
-            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")))
+            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
+            _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         JSON.json(UiResult())
     end)
 

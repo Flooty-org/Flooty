@@ -9,7 +9,8 @@ function register_chat_ui_bindings!(bridge, ui)
         newChatSessionHandler(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id")),
             _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
-            false)
+            false,
+            _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         JSON.json(UiResult())
     end)
 
@@ -117,7 +118,8 @@ function register_browser_ui_bindings!(bridge)
         newBrowserSessionHandler(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id")),
             _workspace_ui_str(payload, :url, _workspace_ui_str(payload, "url")),
-            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")))
+            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
+            _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         JSON.json(UiResult())
     end)
 

@@ -4,7 +4,8 @@ function register_pdf_ui_bindings!(bridge)
         newPdfSessionHandler(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id")),
             _workspace_ui_str(payload, :path, _workspace_ui_str(payload, "path")),
-            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")))
+            _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
+            _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         JSON.json(UiResult())
     end)
 

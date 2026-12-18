@@ -27,9 +27,12 @@ function launchCanvasSession!(parent_id::AbstractString = "";
                               name::AbstractString = "Canvas",
                               renderer::Symbol = :canvas,
                               project::AbstractString = "",
-                              entry::AbstractString = "")
+                              entry::AbstractString = "",
+                              relation::AbstractString = "")
     root = ensureRootChatSession!()
-    parent = isempty(parent_id) ? nothing : sessionForId(parent_id)
+    req = String(parent_id)
+    mapped = spawnParentId(req, String(relation))
+    parent = isempty(mapped) ? nothing : sessionForId(mapped)
     project_name = renderer === :world ? "FlootyWorld" :
                    renderer === :targets ? "FlootyWorldTargets" :
                    renderer === :space ? "FlootyContextSpace" : "FlootyCanvas"
@@ -46,7 +49,7 @@ function launchCanvasSession!(parent_id::AbstractString = "";
         "canvas:canvas", "starting", Symbol[:canvas, :chat], :document, time(),
         nothing, nothing, nothing, portfile, "", renderer, project, String(entry))
     registerSession!(canvas)
-    parent isa AbstractSession && push!(parent.children, canvas.id)
+    parent isa AbstractSession && !(canvas.id in parent.children) && push!(parent.children, canvas.id)
     chat_kind = renderer === :world ? :world : renderer === :targets ? :targets :
                 renderer === :space ? :chat : :canvas
     chat = registerSession!(ChatSession(parent = canvas.id, layout = :chat, kind = chat_kind))
@@ -112,8 +115,10 @@ end
 
 function launchWorldSession!(parent_id::AbstractString = "";
                              path::AbstractString = "",
-                             name::AbstractString = "World")
-    return launchCanvasSession!(parent_id; path = path, name = name, renderer = :world)
+                             name::AbstractString = "World",
+                             relation::AbstractString = "")
+    return launchCanvasSession!(parent_id; path = path, name = name,
+                                renderer = :world, relation = String(relation))
 end
 
 function start_world_session!(session::WorldSession)
@@ -643,8 +648,10 @@ function targetChatTurn!(chat::ChatSession, wv, text::AbstractString, tab::Abstr
     return true
 end
 
-function launchWorldTargetsSession!(parent_id::AbstractString = ""; name::AbstractString = "World Targets")
-    world = launchCanvasSession!(parent_id; name = name, renderer = :targets)
+function launchWorldTargetsSession!(parent_id::AbstractString = ""; name::AbstractString = "World Targets",
+                                    relation::AbstractString = "")
+    world = launchCanvasSession!(parent_id; name = name, renderer = :targets,
+                                 relation = String(relation))
     if startswith(world.url, "http://")
         ACTIVE_WORLD_TARGETS[] = world
         wv = FlootyPTYLayer.activeTerminalUiWebview()
@@ -655,8 +662,10 @@ function launchWorldTargetsSession!(parent_id::AbstractString = ""; name::Abstra
     return world
 end
 
-function launchContextSpaceSession!(parent_id::AbstractString = ""; name::AbstractString = "Context Space")
-    return launchCanvasSession!(parent_id; name = name, renderer = :space)
+function launchContextSpaceSession!(parent_id::AbstractString = ""; name::AbstractString = "Context Space",
+                                    relation::AbstractString = "")
+    return launchCanvasSession!(parent_id; name = name, renderer = :space,
+                                relation = String(relation))
 end
 
 function register_world_ui_bindings!(bridge)
@@ -665,7 +674,8 @@ function register_world_ui_bindings!(bridge)
         world = launchWorldSession!(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id"));
             path = _workspace_ui_str(payload, :path, _workspace_ui_str(payload, "path")),
-            name = _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")))
+            name = _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
+            relation = _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         world.status == "error" && return JSON.json(UiResult(false, "FlootyWorld server failed to start"))
         JSON.json(UiResult())
     end)
@@ -738,7 +748,8 @@ function register_world_ui_bindings!(bridge)
         payload = _workspace_ui_args(args)
         session = launchContextSpaceSession!(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id"));
-            name = _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")))
+            name = _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
+            relation = _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         session.status == "error" && return JSON.json(UiResult(false, "FlootyContextSpace server failed to start"))
         JSON.json(UiResult())
     end)
@@ -747,7 +758,8 @@ function register_world_ui_bindings!(bridge)
         payload = _workspace_ui_args(args)
         world = launchWorldTargetsSession!(
             _workspace_ui_str(payload, :parent_id, _workspace_ui_str(payload, "parent_id"));
-            name = _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")))
+            name = _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
+            relation = _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         world.status == "error" && return JSON.json(UiResult(false, "FlootyWorldTargets server failed to start"))
         JSON.json(UiResult())
     end)
@@ -761,7 +773,8 @@ function register_world_ui_bindings!(bridge)
             name = _workspace_ui_str(payload, :name, _workspace_ui_str(payload, "name")),
             renderer = isempty(renderer) ? :canvas : Symbol(renderer),
             project = _workspace_ui_str(payload, :project, _workspace_ui_str(payload, "project")),
-            entry = _workspace_ui_str(payload, :entry, _workspace_ui_str(payload, "entry")))
+            entry = _workspace_ui_str(payload, :entry, _workspace_ui_str(payload, "entry")),
+            relation = _workspace_ui_str(payload, :relation, _workspace_ui_str(payload, "relation")))
         canvas.status == "error" && return JSON.json(UiResult(false, "FlootyCanvas server failed to start"))
         JSON.json(UiResult())
     end)

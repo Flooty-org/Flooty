@@ -1902,6 +1902,13 @@ _spawned_child(host, before::Set{String}) =
     (added = filter!(id -> !(id in before), String.(host.children));
      isempty(added) ? nothing : sessionForId(added[end]))
 
+"Container session a spawn actually attaches to (nested compound for child/sibling)."
+function _spawn_container(host, host_id::AbstractString, relation)
+    cid = spawnParentId(String(host_id), String(relation))
+    c = isempty(cid) ? nothing : sessionForId(cid)
+    return c === nothing ? host : c
+end
+
 "Editor session under `host_id`, optionally sharing another session's workspace."
 function spawn_session!(::Val{:editor}, host_id::AbstractString;
                         task::AbstractString = "", path::AbstractString = "",
@@ -1909,11 +1916,12 @@ function spawn_session!(::Val{:editor}, host_id::AbstractString;
                         relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
-    before = Set(String.(host.children))
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
     launchEditorSession!(String(host_id); path = String(path),
         name = isempty(String(name)) ? (isempty(String(path)) ? "Editor" : basename(String(path))) : String(name),
-        workspace_key = String(workspace_key))
-    _spawned_child(host, before)
+        workspace_key = String(workspace_key), relation = String(relation))
+    _spawned_child(container, before)
 end
 spawn_session!(::Val{:typst}, host_id::AbstractString; kwargs...) =
     spawn_session!(Val(:editor), host_id; kwargs...)
@@ -1925,9 +1933,11 @@ function spawn_session!(::Val{:chat}, host_id::AbstractString;
                         relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
-    before = Set(String.(host.children))
-    launchChildChat!(String(host_id); name = isempty(String(name)) ? first(String(task), 40) : String(name))
-    _spawned_child(host, before)
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
+    launchChildChat!(String(host_id); name = isempty(String(name)) ? first(String(task), 40) : String(name),
+                     relation = String(relation))
+    _spawned_child(container, before)
 end
 
 "Terminal session under `host_id`, commissioned with `task`."
@@ -1937,10 +1947,11 @@ function spawn_session!(::Val{:terminal}, host_id::AbstractString;
                         relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
-    before = Set(String.(host.children))
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
     launchChatTerminal!(String(task); parent_id = String(host_id),
                         relation = String(relation))
-    _spawned_child(host, before)
+    _spawned_child(container, before)
 end
 
 "Unknown session type: no spawn."
@@ -1953,11 +1964,13 @@ function spawn_session!(::Val{:browser}, host_id::AbstractString;
                         relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
-    before = Set(String.(host.children))
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
     url = !isempty(String(task)) ? String(task) : (!isempty(String(path)) ? String(path) : "about:blank")
     launchBrowserSession!(String(host_id); url = url,
-        name = isempty(String(name)) ? "browser" : String(name))
-    _spawned_child(host, before)
+        name = isempty(String(name)) ? "browser" : String(name),
+        relation = String(relation))
+    _spawned_child(container, before)
 end
 
 "PDF session under `host_id`; `path`/`task` may carry a .pdf path."
@@ -1967,11 +1980,13 @@ function spawn_session!(::Val{:pdf}, host_id::AbstractString;
                         relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
-    before = Set(String.(host.children))
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
     pdfpath = !isempty(String(path)) ? String(path) : String(task)
     launchPdfSession!(String(host_id); path = pdfpath,
-        name = isempty(String(name)) ? "PDF" : String(name))
-    _spawned_child(host, before)
+        name = isempty(String(name)) ? "PDF" : String(name),
+        relation = String(relation))
+    _spawned_child(container, before)
 end
 
 "File-tree session under `host_id`."
@@ -1981,10 +1996,12 @@ function spawn_session!(::Val{:filetree}, host_id::AbstractString;
                         relation::Symbol = :child)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
-    before = Set(String.(host.children))
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
     launchFileTreeSession!(String(host_id);
-        name = isempty(String(name)) ? "File tree" : String(name))
-    _spawned_child(host, before)
+        name = isempty(String(name)) ? "File tree" : String(name),
+        relation = String(relation))
+    _spawned_child(container, before)
 end
 
 spawn_session!(::Val{:canvas}, host_id::AbstractString; kwargs...) =
@@ -2004,10 +2021,12 @@ function _spawn_canvas_session(host_id::AbstractString;
                                renderer::Symbol = :canvas)
     host = sessionForId(String(host_id))
     host === nothing && return nothing
-    before = Set(String.(host.children))
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
     launchCanvasSession!(String(host_id); path = String(path),
-        name = isempty(String(name)) ? "Canvas" : String(name), renderer = renderer)
-    _spawned_child(host, before)
+        name = isempty(String(name)) ? "Canvas" : String(name), renderer = renderer,
+        relation = String(relation))
+    _spawned_child(container, before)
 end
 
 "SSH terminal under `host_id`; `task`/`path` carries user@host."
@@ -2019,10 +2038,11 @@ function spawn_session!(::Val{:ssh}, host_id::AbstractString;
     host === nothing && return nothing
     target = strip(!isempty(String(task)) ? String(task) : String(path))
     isempty(target) && return nothing
-    before = Set(String.(host.children))
+    container = _spawn_container(host, String(host_id), relation)
+    before = Set(String.(container.children))
     launchChatTerminal!(target; parent_id = String(host_id),
                         relation = String(relation), cmd = `ssh $target`)
-    _spawned_child(host, before)
+    _spawned_child(container, before)
 end
 
 """

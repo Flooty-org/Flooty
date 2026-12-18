@@ -278,17 +278,23 @@ Create a CHILD ChatSession (its own conversation and chat rail tab), linked to
 `parent_id` so its terminal children report traces back to it. The page adds a
 tab; the child is immediately active.
 """
-function launchChildChat!(parent_id::AbstractString; name::AbstractString = "Chat")
-    parent = isempty(parent_id) ? ensureRootChatSession!() : sessionForId(parent_id)
+function launchChildChat!(parent_id::AbstractString; name::AbstractString = "Chat",
+                         relation::AbstractString = "")
+    req = String(parent_id)
+    rel = String(relation)
+    mapped = spawnParentId(req, rel)
+    parent = isempty(mapped) ? ensureRootChatSession!() : sessionForId(mapped)
     parent === nothing && (parent = ensureRootChatSession!())
+    ui_parent = uiParentForSpawn(req, rel, mapped)
+    isempty(req) && isempty(rel) && (ui_parent = String(parent.id))
     child = registerSession!(ChatSession(parent = parent.id, layout = :chat))
-    if parent isa AbstractSession
+    if parent isa AbstractSession && !(child.id in parent.children)
         push!(parent.children, child.id)
     end
     wv = FlootyPTYLayer.activeTerminalUiWebview()
     wv === nothing || FlootyPTYLayer.addChatTabUi(
         wv, child.id, String(name); root_id = ensureRootChatSession!().id,
-        parent_id = parent.id)
+        parent_id = String(ui_parent))
     return child
 end
 
@@ -311,9 +317,10 @@ end
 The UI chooser's spawner: a root ChatSession or a child of `parent_id`.
 """
 function newChatSessionHandler(parent_id::AbstractString, name::AbstractString,
-                               root::Bool)
+                               root::Bool, relation::AbstractString = "")
     root && return newRootChatSession!(name)
-    return launchChildChat!(parent_id; name = isempty(name) ? "Chat" : name)
+    return launchChildChat!(parent_id; name = isempty(name) ? "Chat" : name,
+                            relation = String(relation))
 end
 
 "Bring a session's pane to front in the window (best-effort UI focus)."
@@ -348,14 +355,19 @@ function launchChatTerminal!(task::AbstractString = "";
     # flaky for some shells); the agent's own wait/atPrompt guard covers the
     # few hundred ms before the shell is ready.
     sess = startReplSession(cmd; waitPrompt = false)
-    pid = isempty(String(parent_id)) ? String(ensureTopCompound!().id) : String(parent_id)
+    req = String(parent_id)
+    rel = String(relation)
+    mapped = spawnParentId(req, rel)
+    pid = isempty(mapped) ? String(ensureTopCompound!().id) : mapped
+    ui_pid = uiParentForSpawn(req, rel, pid)
+    isempty(ui_pid) && (ui_pid = pid)
     id = FlootyPTYLayer.adoptSessionTerminal!(sess; name = String(name),
-                                              parent_session = pid,
-                                              relation = String(relation))
+                                              parent_session = String(ui_pid),
+                                              relation = rel)
     # Adoption does not fire the creation hook; the hook is what attaches the
     # monitor + standing agent and seeds THIS conversation into the session.
     FlootyPTYLayer.runSessionTerminalHooks!(sess; parent_id = pid,
-                                             relation = String(relation))
+                                             relation = rel)
     text = strip(String(task))
     isempty(text) || pushAssistPrompt!(sess, text)
     return (sess = sess, id = id)

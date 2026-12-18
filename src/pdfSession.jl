@@ -27,9 +27,13 @@ function pushPdfSourceToWindow(sess::PDFSession, wv)
 end
 
 function launchPdfSession!(parent_id::AbstractString = "";
-                           path::AbstractString = "", name::AbstractString = "PDF")
+                           path::AbstractString = "", name::AbstractString = "PDF",
+                           relation::AbstractString = "")
     root = ensureRootChatSession!()
-    parent = isempty(parent_id) ? nothing : sessionForId(parent_id)
+    req = String(parent_id)
+    mapped = spawnParentId(req, String(relation))
+    parent = isempty(mapped) ? nothing : sessionForId(mapped)
+    ui_parent = uiParentForSpawn(req, String(relation), mapped)
     sess = FlootyPDF.open_pdf(""; id = "pdf-" * string(uuid4()),
                               parent = parent === nothing ? nothing : parent.id)
     if !isempty(path) && isfile(path)
@@ -37,14 +41,14 @@ function launchPdfSession!(parent_id::AbstractString = "";
     end
     registerSession!(sess)
     recordPdfRecent!(sess, path)
-    if parent isa AbstractSession
+    if parent isa AbstractSession && !(sess.id in parent.children)
         push!(parent.children, sess.id)
     end
     wv = FlootyPTYLayer.activeTerminalUiWebview()
     if wv !== nothing
         FlootyPTYLayer.addBrowserTabUi(wv, sess.id, String(name), sess.url;
                                        root_id = root.id,
-                                       parent_id = parent === nothing ? "" : parent.id,
+                                       parent_id = String(ui_parent),
                                        open_native = false)
         try
             startPdfMonitor!(sess, wv)
@@ -61,8 +65,9 @@ function launchPdfSession!(parent_id::AbstractString = "";
 end
 
 newPdfSessionHandler(parent_id::AbstractString = "", url::AbstractString = "/viewer/index.html",
-                     name::AbstractString = "PDF") =
-    launchPdfSession!(parent_id; path = url, name = isempty(name) ? "PDF" : name)
+                     name::AbstractString = "PDF", relation::AbstractString = "") =
+    launchPdfSession!(parent_id; path = url, name = isempty(name) ? "PDF" : name,
+                      relation = String(relation))
 
 function pdfLoadPathHandler(session_id::AbstractString, path::AbstractString)
     raw = strip(String(path))

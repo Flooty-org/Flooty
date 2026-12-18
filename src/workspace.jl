@@ -154,6 +154,10 @@ function _sessionWorkspaceKey(x, legacy::AbstractString)
 end
 
 function _with_workspace_fallback(key::AbstractString)
+    # A compound (top or nested) owns its workspace absolutely: never borrow
+    # the root chat's folders when its own workspace is still empty.
+    c = try sessionForId(String(key)) catch; nothing end
+    c isa CompoundSession && return String(key)
     ws = try ensureWorkspace!(key) catch; nothing end
     ws === nothing || !isempty(ws.folder_order) && return key
     root = CHAT_SESSION[]
@@ -744,6 +748,14 @@ function ensureDefaultWorkspace!(sess)
         cwd = sess.repl !== nothing && !isempty(sess.repl.cwd) ? sess.repl.cwd : pwd()
         clean = try abspath(expanduser(String(cwd))) catch; String(cwd) end
         rel = try String(getproperty(sess, :relation)) catch; "" end
+        # A member of a NESTED compound is a sibling within that compound:
+        # its cwd may establish the nested compound's own workspace root.
+        spid = try getproperty(sess, :parent) catch; nothing end
+        sp = spid === nothing ? nothing : sessionForId(String(spid))
+        if sp isa CompoundSession && sp.parent !== nothing &&
+           !(sessionForId(String(sp.parent)) isa EmptySession)
+            rel = "sibling"
+        end
         root = _workspaceRoot(key)
         if root === nothing
             rel == "child" || _setWorkspaceRoot!(key, clean; pinned = false)
@@ -1922,6 +1934,12 @@ function workspaceUIState(session_id::AbstractString = "")
     summary = workspaceSummary(key; infos = folders)
     root = _workspaceRoot(key)
     comp = compoundOf(sess)
+    top = TOP_COMPOUND[]
+    nested_parent = ""
+    if comp !== nothing && comp.parent !== nothing
+        pp = sessionForId(String(comp.parent))
+        (pp === nothing || pp isa EmptySession) || (nested_parent = String(comp.parent))
+    end
     return (success = true,
             workspace_id = string(ws.id),
             name = ws.name,
@@ -1932,6 +1950,10 @@ function workspaceUIState(session_id::AbstractString = "")
             empty_id = EMPTY_SESSION[] === nothing ? "" : EMPTY_SESSION[].id,
             compound_id = comp === nothing ? "" : comp.id,
             driver_session_id = comp === nothing ? "" : comp.driver_session_id,
+            top_compound_id = top === nothing ? "" : String(top.id),
+            top_driver_session_id = top === nothing ? "" : String(top.driver_session_id),
+            compound_parent_session_id = nested_parent,
+            nested_compound = comp !== nothing && top !== nothing && comp.id != top.id,
             compound_template = comp === nothing ? "" : comp.template,
             workspace_visible = FlootyLayout.workspaceVisible(layout),
             terminal = FlootyLayout.terminalVisible(layout),

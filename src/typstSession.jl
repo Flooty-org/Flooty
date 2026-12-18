@@ -175,9 +175,13 @@ end
 
 function launchTypstSession!(parent_id::AbstractString = "";
                              path::AbstractString = "",
-                             name::AbstractString = "Typst")
+                             name::AbstractString = "Typst",
+                             relation::AbstractString = "")
     root = ensureRootChatSession!()
-    parent = isempty(parent_id) ? nothing : sessionForId(parent_id)
+    req = String(parent_id)
+    mapped = spawnParentId(req, String(relation))
+    parent = isempty(mapped) ? nothing : sessionForId(mapped)
+    ui_parent = uiParentForSpawn(req, String(relation), mapped)
     rawPath = strip(String(path))
     isempty(rawPath) && (rawPath = pwd())
     rawPath = abspath(expanduser(rawPath))
@@ -206,14 +210,14 @@ function launchTypstSession!(parent_id::AbstractString = "";
     pdf = FlootyPDF.pdf_session(project.pdf_id)
     registerSession!(pdf)
     push!(sess.children, pdf.id)
-    if parent isa AbstractSession
+    if parent isa AbstractSession && !(sess.id in parent.children)
         push!(parent.children, sess.id)
     end
     wv = FlootyPTYLayer.activeTerminalUiWebview()
     if wv !== nothing
         linkAndLaunch(wv, sess, editor;
                       root_id = root.id,
-                      parent_id = parent === nothing ? "" : parent.id)
+                      parent_id = String(ui_parent))
     end
     return sess
 end
@@ -666,16 +670,22 @@ function editorFileListHandler(session_id::AbstractString, root::AbstractString)
 end
 
 newTypstSessionHandler(parent_id::AbstractString = "", path::AbstractString = "",
-                       name::AbstractString = "Typst") =
-    launchTypstSession!(parent_id; path = isempty(path) ? "" : path, name = isempty(name) ? "Typst" : name)
+                       name::AbstractString = "Typst", relation::AbstractString = "") =
+    launchTypstSession!(parent_id; path = isempty(path) ? "" : path,
+                        name = isempty(name) ? "Typst" : name,
+                        relation = String(relation))
 
 function launchEditorSession!(parent_id::AbstractString = "";
                               path::AbstractString = "",
                               name::AbstractString = "Editor",
                               content::AbstractString = "",
-                              workspace_key::AbstractString = "")
+                              workspace_key::AbstractString = "",
+                              relation::AbstractString = "")
     root = ensureRootChatSession!()
-    parent = isempty(parent_id) ? nothing : sessionForId(parent_id)
+    req = String(parent_id)
+    mapped = spawnParentId(req, String(relation))
+    parent = isempty(mapped) ? nothing : sessionForId(mapped)
+    ui_parent = uiParentForSpawn(req, String(relation), mapped)
     rawPath = strip(String(path))
     if isempty(rawPath)
         rawPath = pwd()
@@ -708,15 +718,26 @@ function launchEditorSession!(parent_id::AbstractString = "";
     if !isempty(String(editor.path))
         trackOpenEditorFile!(String(editor.path))
     end
-    if parent isa AbstractSession
+    if parent isa AbstractSession && !(editor.id in parent.children)
         push!(parent.children, editor.id)
+    end
+    if parent isa CompoundSession
+        try
+            key = _workspaceKey(parent)
+            ws = ensureWorkspace!(key)
+            if isempty(ws.folder_order) && isdir(project_root)
+                _setWorkspaceRoot!(key, project_root; pinned = false)
+            end
+        catch err
+            @debug "editor nested workspace root failed" exception = err
+        end
     end
     wv = FlootyPTYLayer.activeTerminalUiWebview()
     if wv !== nothing
         FlootyEditor.add_editor_tab_ui!(FlootyWebViews.WebViewBridge(wv), editor.id,
             isempty(name) ? "Editor" : String(name), editor.id;
             root_id = root.id,
-            parent_id = parent === nothing ? "" : parent.id)
+            parent_id = String(ui_parent))
         payload = Dict(
             "session" => editor.id,
             "path" => editor.path,
@@ -738,10 +759,11 @@ function launchEditorSession!(parent_id::AbstractString = "";
 end
 
 newEditorSessionHandler(parent_id::AbstractString = "", path::AbstractString = "",
-                        name::AbstractString = "Editor", content::AbstractString = "") =
+                        name::AbstractString = "Editor", content::AbstractString = "",
+                        relation::AbstractString = "") =
     launchEditorSession!(parent_id; path = isempty(path) ? "" : path,
                          name = isempty(name) ? "Editor" : name,
-                         content = content)
+                         content = content, relation = String(relation))
 
 """
     switchEditorTabInWindow(path) -> Bool

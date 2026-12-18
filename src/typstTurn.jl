@@ -297,7 +297,7 @@ function typstTurnFor!(sess::TypstSession, wv, text::AbstractString,
             for step in 1:12
                 wv === nothing || pushAgentEventToWindow(
                     wv, AgentProgressEvent(sess.id, "agent editing…"))
-                reply = fn(msgs)
+                reply = _offthread(() -> fn(msgs))
                 thinking = extractThinking(reply)
                 if !isempty(strip(thinking))
                     wv === nothing || pushAgentEventToWindow(
@@ -588,7 +588,7 @@ function editorTurnFor!(sess::FlootyEditor.EditorSession, wv, text::AbstractStri
             for step in 1:12
                 wv === nothing || pushAgentEventToWindow(
                     wv, AgentProgressEvent(sess.id, "agent editing…"))
-                reply = fn(msgs)
+                reply = _offthread(() -> fn(msgs))
                 thinking = extractThinking(reply)
                 if !isempty(strip(thinking))
                     wv === nothing || pushAgentEventToWindow(

@@ -95,49 +95,13 @@ function agentApp(; cmd::Cmd = DEFAULT_CMD,
                   task::AbstractString = "",
                   sessionsDir::Union{Nothing,AbstractString} = nothing,
                   journalPath::Union{Nothing,AbstractString} = nothing)
-    actor = _core_default_actor()
-    if actor !== nothing
-        base = try
-            ensureCoreNode!()
-        catch
-            coreBaseUrl()
-        end
-        isempty(strip(base)) && (base = coreBaseUrl())
-        try FlootyStreams.set_llamacpp_base_url!(String(base)) catch nothing end
-        AGENT_CONFIG[] = AgentModelConfig(
-            baseUrl = something(normalizeOllamaUrl(base), DEFAULT_BASE_URL),
-            actorModel = "llamacpp:" * actor,
-            monitorModel = something(nonempty(get(ENV, "FLOOTY_MONITOR_MODEL", "")),
-                                     "llamacpp:" * actor),
-            decisionModel = strip(get(ENV, "FLOOTY_DECISION_MODEL", "")),
-            apiKey = something(nonempty(get(ENV, "FLOOTY_API_KEY", "")),
-                               nonempty(get(ENV, "POOLSIDE_API_KEY", "")),
-                               DEFAULT_API_KEY),
-            reasoningField = haskey(ENV, "FLOOTY_REASONING_FIELD") ?
-                             String(ENV["FLOOTY_REASONING_FIELD"]) :
-                             DEFAULT_REASONING_FIELD,
-            maxOutputTokens = something(tryparse(Int, get(ENV, "FLOOTY_MAX_OUTPUT_TOKENS", "")),
-                                       HUB_MAX_OUTPUT_TOKENS),
-        )
-    else
-        # NO hidden fallback: never silently default to a cloud provider
-        # (Poolside/OpenRouter/Chutes). The actor stays explicitly UNSELECTED —
-        # empty model and empty base URL — until a P2P/Hub model appears, at
-        # which point `adoptP2PDefault!` pins it. Sending with no model fails
-        # loudly instead of quietly calling (and billing) a cloud endpoint.
-        AGENT_CONFIG[] = AgentModelConfig(
-            baseUrl = "",
-            actorModel = "",
-            monitorModel = "",
-            decisionModel = "",
-            apiKey = "",
-            reasoningField = DEFAULT_REASONING_FIELD,
-            maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
-        )
-    end
-    # P2P is the only automatic default and peers can join/leave at any time:
-    # make sure the node is up, then keep the model list live (adopt a peer
-    # model when one appears, and re-render the pickers on membership changes).
+    # Default model: Ollama's beam (:cloud) via defaultAgentModelConfig().
+    # Explicit env overrides (FLOOTY_ACTOR_MODEL etc.) still win. Never adopt
+    # a P2P/Hub model implicitly as the starting default — P2P models remain
+    # opt-in from the picker only.
+    AGENT_CONFIG[] = defaultAgentModelConfig()
+    # Keep the node up and the picker model list live (peer membership changes
+    # re-render the pickers; no automatic P2P default selection).
     try ensureCoreNode!() catch end
     try startPeerModelWatcher!() catch end
     dir = sessionsDir === nothing ? nothing : String(sessionsDir)

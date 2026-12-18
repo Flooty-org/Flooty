@@ -852,12 +852,14 @@ function handleLongRun!(state::MonitorState, runFor::Float64)
     sess = state.sess
     snapText = string(agentSnapshot(sess; tailChars = state.cfg.maxTailChars))
     decision = try
-        reply = monitorFn(state)(OllamaMessage[
-            OllamaMessage(role = "system", content = MONITOR_SYSTEM_PROMPT),
-            OllamaMessage(role = "user", content = agentBriefPrompt(state.sess) *
-                    "This statement has been running $(round(runFor; digits=1))s." *
-                    "\nTERMINAL SNAPSHOT\n" * snapText),
-        ])
+        reply = _offthread() do
+            monitorFn(state)(OllamaMessage[
+                OllamaMessage(role = "system", content = MONITOR_SYSTEM_PROMPT),
+                OllamaMessage(role = "user", content = agentBriefPrompt(state.sess) *
+                        "This statement has been running $(round(runFor; digits=1))s." *
+                        "\nTERMINAL SNAPSHOT\n" * snapText),
+            ])
+        end
         # The monitor's reasoning goes to the MONITOR stream of the chat rail —
         # its own voice, never the agent's transcript.
         thinking = extractThinking(reply)
@@ -943,12 +945,14 @@ function handleTerminalEvent!(state::MonitorState)
     sess = state.sess
     snapText = string(agentSnapshot(sess; tailChars = state.cfg.maxTailChars))
     decision = try
-        reply = monitorFn(state)(OllamaMessage[
-            OllamaMessage(role = "system", content = TERMINAL_EVENT_PROMPT),
-            OllamaMessage(role = "user", content = agentBriefPrompt(sess) *
-                "New terminal output arrived at the prompt.\nTERMINAL SNAPSHOT\n" *
-                snapText),
-        ])
+        reply = _offthread() do
+            monitorFn(state)(OllamaMessage[
+                OllamaMessage(role = "system", content = TERMINAL_EVENT_PROMPT),
+                OllamaMessage(role = "user", content = agentBriefPrompt(sess) *
+                    "New terminal output arrived at the prompt.\nTERMINAL SNAPSHOT\n" *
+                    snapText),
+            ])
+        end
         thinking = extractThinking(reply)
         if !isempty(strip(thinking))
             pushAgentEventToWindow(activeTerminalUiWebview(),
@@ -985,15 +989,17 @@ end
 
 function emitIntentInsight!(state::MonitorState)
     decision = try
-        reply = monitorFn(state)(OllamaMessage[
-            OllamaMessage(role = "system", content = MONITOR_SYSTEM_PROMPT),
-            OllamaMessage(role = "user", content = agentBriefPrompt(state.sess) *
-                    "The user just typed at the REPL prompt.\nTERMINAL SNAPSHOT\n" *
-                    string(agentSnapshot(state.sess;
-                                         tailChars = state.cfg.maxTailChars)) *
-                    "\nIf you can infer their intention from what they are " *
-                    "typing, reply insight with a SHORT title/body; otherwise observe."),
-        ])
+        reply = _offthread() do
+            monitorFn(state)(OllamaMessage[
+                OllamaMessage(role = "system", content = MONITOR_SYSTEM_PROMPT),
+                OllamaMessage(role = "user", content = agentBriefPrompt(state.sess) *
+                        "The user just typed at the REPL prompt.\nTERMINAL SNAPSHOT\n" *
+                        string(agentSnapshot(state.sess;
+                                             tailChars = state.cfg.maxTailChars)) *
+                        "\nIf you can infer their intention from what they are " *
+                        "typing, reply insight with a SHORT title/body; otherwise observe."),
+            ])
+        end
         # The monitor's reasoning goes to the MONITOR stream of the chat rail —
         # its own voice, never the agent's transcript.
         thinking = extractThinking(reply)

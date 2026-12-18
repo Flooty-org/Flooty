@@ -1044,13 +1044,15 @@ function evaluateChatMonitor!(m::ChatMonitor, sess, draft::AbstractString,
             # Honor the tab's MONITOR model, not the process global.
             fn = monitorCompleteFn(sessionModelConfig(note_key))
         end
-        reply = fn(OllamaMessage[
-            OllamaMessage(role = "system", content = CHAT_MONITOR_PROMPT),
-            OllamaMessage(role = "user",
-                content = "The user paused after typing (idle " *
-                          string(round(Float64(idle_s); digits = 1)) *
-                          "s). Current draft:\n" * draft),
-        ])
+        reply = _offthread() do
+            fn(OllamaMessage[
+                OllamaMessage(role = "system", content = CHAT_MONITOR_PROMPT),
+                OllamaMessage(role = "user",
+                    content = "The user paused after typing (idle " *
+                              string(round(Float64(idle_s); digits = 1)) *
+                              "s). Current draft:\n" * draft),
+            ])
+        end
         # The monitor's REASONING is its visible voice in the Monitor tab.
         thinking = strip(extractThinking(reply))
         if !isempty(thinking)

@@ -538,10 +538,18 @@ function agentModelState(sessionId::AbstractString = "")
     end
     # Non-blocking: bindings run on the UI's main thread (see availableAgentModels).
     groups = agentModelGroups()
+    # Flat list must include every grouped provider model too (local Ollama
+    # beam, OpenRouter, etc.), not just hub/peer extras — otherwise the picker
+    # falls back to peer-only models before the groups cache lands.
+    all_provider_models = String[]
+    for g in groups.providers
+        append!(all_provider_models, g.models)
+    end
+    available = sort!(unique!(vcat(groups.local_models, all_provider_models)))
     return (current = canonicalAgentModelName(cfg.actorModel),
             monitor = canonicalAgentModelName(cfg.monitorModel),
             decision = canonicalAgentModelName(cfg.decisionModel),
-            available = vcat(groups.local_models, groups.peer_models),
+            available = available,
             local_models = groups.local_models,
             peer_models = groups.peer_models,
             decision_models = agentModelsForRole("decision"),

@@ -612,7 +612,7 @@ function targetChatTurn!(chat::ChatSession, wv, text::AbstractString, tab::Abstr
         OllamaMessage(role = "user", content = "3D WORLD STATE: " * JSON.json(state)),
     ]
     append!(msgs, conversationContext(conv))
-    reply = try fn(msgs) catch err
+    reply = try _offthread(() -> fn(msgs)) catch err
         detail = "Model error: " * sprint(showerror, err)
         ev = AgentTextEvent(chat.id, detail)
         recordAgentEvent!(conv, ev)

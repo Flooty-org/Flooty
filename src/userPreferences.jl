@@ -140,16 +140,18 @@ function learnPreferences!(sess, text::AbstractString)
         fn = PREFERENCE_COMPLETE[]
         fn === nothing && (fn = monitorCompleteFn(sessionModelConfig(sess)))
         reply = try
-            fn(OllamaMessage[
-                OllamaMessage(role = "system", content = """
+            _offthread() do
+                fn(OllamaMessage[
+                    OllamaMessage(role = "system", content = """
 Extract only DURABLE user preferences explicitly stated below. Never infer a
 preference from a command, question, or one-off task. Return exactly:
 {"preferences":[{"scope":"global"|"project","text":"..."}]}
 Use global only for cross-project style/workflow preferences; otherwise project.
 Return an empty list when nothing durable was stated. Do not restate the message.
 """),
-                OllamaMessage(role = "user", content = String(text)),
-            ])
+                    OllamaMessage(role = "user", content = String(text)),
+                ])
+            end
         catch err
             @debug "preference learner failed" exception = err
             try

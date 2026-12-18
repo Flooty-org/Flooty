@@ -59,7 +59,7 @@ Base.@kwdef mutable struct AgentModelConfig
     p2pApiPort::Int = 0
 end
 const DEFAULT_BASE_URL = ""
-const DEFAULT_ACTOR_MODEL = ""
+const DEFAULT_ACTOR_MODEL = "ollama:beam:cloud"
 const DEFAULT_MONITOR_MODEL = ""
 const DEFAULT_API_KEY = ""
 const DEFAULT_REASONING_FIELD = "reasoning_content"
@@ -731,7 +731,7 @@ function _buildKnownProviders()
                              nonempty(get(ENV, "POOLSIDE_API_KEY", "")),
                              DEFAULT_API_KEY)
     d[:poolside] = ProviderSpec("PoolSide",
-        DEFAULT_BASE_URL, poolsideKey, "", DEFAULT_ACTOR_MODEL,
+        DEFAULT_BASE_URL, poolsideKey, "", "",
         DEFAULT_REASONING_FIELD, DEFAULT_CONTEXT_LENGTH, :poolside, "")
     chutesKey = something(nonempty(get(ENV, "FLOOTY_API_KEY", "")),
                            nonempty(get(ENV, "CHUTES_API_TOKEN", "")), "")
@@ -752,9 +752,12 @@ function _buildKnownProviders()
 end
 
 function defaultAgentModelConfig()
+    default_ollama_base = something(
+        normalizeOllamaUrl(get(ENV, "FLOOTY_OLLAMA_URL", "http://127.0.0.1:11434")),
+        "http://127.0.0.1:11434/v1")
     return AgentModelConfig(
         baseUrl = something(normalizeOllamaUrl(get(ENV, "FLOOTY_INFERENCE_URL", "")),
-                            DEFAULT_BASE_URL),
+                            default_ollama_base),
         actorModel = something(nonempty(get(ENV, "FLOOTY_ACTOR_MODEL", "")),
                                DEFAULT_ACTOR_MODEL),
         # Monitor is independent: do not derive it from FLOOTY_ACTOR_MODEL.
@@ -949,13 +952,16 @@ the UI simply populates a moment later.
 """
 function refreshAgentModels!(cfg::AgentModelConfig = AGENT_CONFIG[])
     Threads.@spawn begin
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
         list = listAgentModels(cfg)
         isempty(list) || lock(MODEL_LIST_LOCK) do
             MODEL_LIST_CACHE[] = list
             MODEL_LIST_AT[] = time()
         end
     end
-    @async refreshProviderGroups!()
+    refreshProviderGroups!()
     return nothing
 end
 
@@ -1019,19 +1025,8 @@ function sessionModelConfig(sess)::AgentModelConfig
                                 reasoningField = cfg.reasoningField,
                                 maxOutputTokens = cfg.maxOutputTokens)
     end
-    if isempty(strip(cfg.actorModel))
-        # Nothing chosen yet: adopt the first reachable P2P model (no cloud
-        # fallback). Done lazily here so it also works when the peer connects
-        # after startup.
-        try adoptP2PDefaultCacheOnly!() catch end
-        adopted = AGENT_CONFIG[]
-        if !isempty(strip(adopted.actorModel))
-            lock(MODEL_BY_SESSION_LOCK) do
-                haskey(MODEL_BY_SESSION, sess) && (MODEL_BY_SESSION[sess] = adopted)
-            end
-            return adopted
-        end
-    end
+    # No hidden auto-adoption: an empty model stays unselected (explicit OFF
+    # is handled above). P2P models are opt-in only — never a hung default.
     return cfg
 end
 
@@ -1381,7 +1376,14 @@ const STREAM_READ_TIMEOUT_S = 45.0
 # thread), which is thread-safe. Preserves the original exception type.
 function _offthread(f::Function)
     Threads.nthreads() <= 1 && return f()
-    t = Threads.@spawn f()
+    t = Threads.@spawn begin
+        # Never let a blocking model call (HTTP or P2P FFI) park Julia's
+        # main/UI thread if the scheduler lands the task there.
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
+        f()
+    end
     try
         return fetch(t)
     catch err
@@ -1866,6 +1868,9 @@ const PEER_MODELS_TTL = 5.0
 
 function refreshPeerModels!()
     Threads.@spawn begin
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
         all = try
             coreModels()
         catch err
@@ -2207,6 +2212,9 @@ function refreshProviderGroups!()
     already_running && return nothing
 
     Threads.@spawn begin
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
         groups = try
             _allProviderGroups()
         catch err
@@ -2346,6 +2354,9 @@ function agentModelGroups()
     if now - MODEL_GROUPS_REFRESH_AT[] > 15.0
         MODEL_GROUPS_REFRESH_AT[] = now
         Threads.@spawn begin
+            while Threads.threadid() == 1
+                sleep(0.001)
+            end
             refreshAgentModels!()
             refreshProviderGroups!()
         end

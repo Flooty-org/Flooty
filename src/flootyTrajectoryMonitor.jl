@@ -306,10 +306,12 @@ function evaluateTrajectory!(m::TrajectoryMonitor, events::Vector{String},
     try
         fn = m.completeFn
         fn === nothing && (fn = monitorCompleteFn(sessionModelConfig(sess)))
-        reply = fn(OllamaMessage[
-            OllamaMessage(role = "system", content = TRAJECTORY_SYSTEM_PROMPT),
-            OllamaMessage(role = "user", content = body),
-        ])
+        reply = _offthread() do
+            fn(OllamaMessage[
+                OllamaMessage(role = "system", content = TRAJECTORY_SYSTEM_PROMPT),
+                OllamaMessage(role = "user", content = body),
+            ])
+        end
         thinking = strip(extractThinking(reply))
         if !isempty(thinking)
             pushAgentEventToWindow(wv, AgentMonitorThinkingEvent(

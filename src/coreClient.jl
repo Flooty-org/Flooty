@@ -432,9 +432,6 @@ function joinRemoteCoreNetwork!(remote::AbstractString)::Bool
                     try; refreshPeerModels!(); catch; end
                     try; refreshProviderGroups!(); catch; end
                     try; refreshAgentModels!(); catch; end
-                    # P2P is the only automatic default: as soon as a peer
-                    # advertises models, pin it (if the user hasn't chosen).
-                    try; adoptP2PDefault!(); catch; end
                     break
                 end
                 sleep(1)
@@ -722,7 +719,6 @@ function startPeerModelWatcher!(; interval::Real = 10.0)
                     PEER_WATCH_SIG[] = sig
                     try; refreshPeerModels!(); catch; end
                     try; migrateStaleP2PSelection!(); catch; end
-                    try; adoptP2PDefault!(); catch; end
                     wv = try; activeTerminalUiWebview(); catch; nothing; end
                     wv === nothing ||
                         (try; FlootyPTYLayer.refreshModelPickersUi(wv); catch; end)

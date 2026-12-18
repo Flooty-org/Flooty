@@ -148,7 +148,14 @@ function __init__()
                 # port scans, remote model-list probes). It must not block the
                 # terminal tab from becoming interactive.
                 let remote = String(remote)
-                    Threads.@spawn registerSshModelProviders!(remote)
+                    Threads.@spawn begin
+                        while Threads.threadid() == 1
+                            sleep(0.001)
+                        end
+                        try registerSshModelProviders!(remote) catch err
+                            @debug "ssh model provider registration failed" exception = err
+                        end
+                    end
                 end
             end
             # Monitor startup scans the terminal tail and pushes UI events.
@@ -510,7 +517,12 @@ function agentModelState(sessionId::AbstractString = "")
     else
         # Never wait on the UI thread: answer with the cached (possibly stale)
         # value and refresh on a worker. The picker watcher re-renders shortly.
-        Threads.@spawn _refresh_remote_model_state!(sid)
+        Threads.@spawn begin
+            while Threads.threadid() == 1
+                sleep(0.001)
+            end
+            _refresh_remote_model_state!(sid)
+        end
         cached
     end
     if remote isa AbstractDict && haskey(remote, "available")
@@ -556,6 +568,38 @@ function agentModelState(sessionId::AbstractString = "")
             speech_models = agentModelsForRole("speech"),
             providers = groups.providers)
 end
+"Forward a model choice to a remote workspace bridge WITHOUT blocking the UI thread."
+function _forward_model_to_remote_workspace(verb::AbstractString, model::AbstractString,
+                                            sid::AbstractString)
+    Threads.@spawn begin
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
+        try
+            rsid = String(sid)
+            if remoteWorkspaceCall(rsid, String(verb),
+                    Dict{String,Any}("model" => String(model), "session_id" => rsid);
+                    timeout = 2.0) === nothing
+                fallback = LAST_REMOTE_WORKSPACE_ID[]
+                if isempty(fallback)
+                    fallback = lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
+                        isempty(REMOTE_WORKSPACE_BRIDGES) ? "" :
+                            String(first(keys(REMOTE_WORKSPACE_BRIDGES)))
+                    end
+                end
+                if !isempty(fallback)
+                    remoteWorkspaceCall(fallback, String(verb),
+                        Dict{String,Any}("model" => String(model), "session_id" => fallback);
+                        timeout = 2.0)
+                end
+            end
+        catch err
+            @debug "remote model forward failed" verb exception = err
+        end
+    end
+    return nothing
+end
+
 """
     selectMonitorModel(name, sessionId = "") :: NamedTuple(current, monitor, available)
 
@@ -566,21 +610,7 @@ a different (cheaper or faster) model than the one driving the terminal.
 function selectMonitorModel(name::AbstractString, sessionId::AbstractString = "")
     model = canonicalAgentModelName(name)
     sid = String(sessionId)
-    remote_sid = sid
-    if remoteWorkspaceCall(remote_sid, "setMonitorModel",
-                           Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0) === nothing
-        fallback = LAST_REMOTE_WORKSPACE_ID[]
-        if isempty(fallback)
-            fallback = lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
-                isempty(REMOTE_WORKSPACE_BRIDGES) ? "" : String(first(keys(REMOTE_WORKSPACE_BRIDGES)))
-            end
-        end
-        if !isempty(fallback)
-            remote_sid = fallback
-            remoteWorkspaceCall(remote_sid, "setMonitorModel",
-                                Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0)
-        end
-    end
+    _forward_model_to_remote_workspace("setMonitorModel", model, sid)
     sess, ctxId = _modelTarget(sid)
     if sess === nothing
         configureAgent!(monitorModel = model)
@@ -632,21 +662,7 @@ changes the process default (headless runs, and tabs that never chose one).
 function selectAgentModel(name::AbstractString, sessionId::AbstractString = "")
     model = canonicalAgentModelName(name)
     sid = String(sessionId)
-    remote_sid = sid
-    if remoteWorkspaceCall(remote_sid, "setModel",
-                           Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0) === nothing
-        fallback = LAST_REMOTE_WORKSPACE_ID[]
-        if isempty(fallback)
-            fallback = lock(REMOTE_WORKSPACE_BRIDGE_LOCK) do
-                isempty(REMOTE_WORKSPACE_BRIDGES) ? "" : String(first(keys(REMOTE_WORKSPACE_BRIDGES)))
-            end
-        end
-        if !isempty(fallback)
-            remote_sid = fallback
-            remoteWorkspaceCall(remote_sid, "setModel",
-                                Dict{String,Any}("model" => model, "session_id" => remote_sid); timeout = 2.0)
-        end
-    end
+    _forward_model_to_remote_workspace("setModel", model, sid)
     sess, ctxId = _modelTarget(sid)
     original = sessionForId(String(sessionId))
     if sess === nothing

@@ -664,6 +664,9 @@ function sampleOnce!(state::MonitorState)
             tail = tailNow
             kind = try sessionKind(sess) catch; :unknown end
             Threads.@spawn begin
+                while Threads.threadid() == 1
+                    sleep(0.001)
+                end
                 dec = try
                     promptStatusDecision(tail = tail, kind = kind,
                         pending = pendingText, at_prompt = atPrompt, ps2 = ps2,

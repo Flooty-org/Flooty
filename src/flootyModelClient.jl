@@ -404,7 +404,14 @@ function sshFlootyHubModelEntries(remote::AbstractString; refresh::Bool = false)
             end
         end
         isempty(cached) || return cached
-        Threads.@spawn try sshFlootyHubModelEntries(r; refresh = true) catch err; @debug "background ssh hub refresh failed" remote = r exception = err end
+        Threads.@spawn try
+            while Threads.threadid() == 1
+                sleep(0.001)
+            end
+            sshFlootyHubModelEntries(r; refresh = true)
+        catch err
+            @debug "background ssh hub refresh failed" remote = r exception = err
+        end
         return cached
     end
 
@@ -660,7 +667,14 @@ function listSshLlamaCppModels(remote::AbstractString; refresh::Bool = false)
             end
         end
         isempty(cached) || return cached
-        Threads.@spawn try listSshLlamaCppModels(r; refresh = true) catch err; @debug "background ssh llama refresh failed" remote = r exception = err end
+        Threads.@spawn try
+            while Threads.threadid() == 1
+                sleep(0.001)
+            end
+            listSshLlamaCppModels(r; refresh = true)
+        catch err
+            @debug "background ssh llama refresh failed" remote = r exception = err
+        end
         return cached
     end
     spec = get(SSH_LLAMA_PROVIDERS, "sshlama:" * r, nothing)

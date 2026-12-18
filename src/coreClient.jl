@@ -138,7 +138,14 @@ function ensureCoreNode!(; port::Integer=8081, hub_port::Integer=4434)
 
     FlootyStreams.set_llamacpp_base_url!(coreBaseUrl())
     reapOrphanSshTunnels!()
-    Threads.@spawn try autostartRemoteCompute!() catch err; @debug "remote compute autostart failed" exception = err end
+    Threads.@spawn try
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
+        autostartRemoteCompute!()
+    catch err
+        @debug "remote compute autostart failed" exception = err
+    end
     return coreBaseUrl()
 end
 
@@ -375,6 +382,9 @@ function gpuUsageBrief()::String
         return cached
     end
     task = Threads.@spawn try
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
         _gpu_usage_brief_uncached()
     catch
         ""
@@ -422,6 +432,9 @@ function joinRemoteCoreNetwork!(remote::AbstractString)::Bool
         # picker keeps a stale empty peer-model list and "remote models" look
         # unavailable even though the node has them).
         Threads.@spawn begin
+            while Threads.threadid() == 1
+                sleep(0.001)
+            end
             for _ in 1:15
                 status = try
                     coreStatus()
@@ -634,6 +647,9 @@ function startRemoteJoinRetry!()
     lock(REMOTE_JOIN_TASK_LOCK) do
         if REMOTE_JOIN_TASK[] === nothing || istaskdone(REMOTE_JOIN_TASK[])
             REMOTE_JOIN_TASK[] = Threads.@spawn begin
+                while Threads.threadid() == 1
+                    sleep(0.001)
+                end
                 delay = REMOTE_JOIN_BASE_S
                 sleep(delay)          # let boot-time autostart try first
                 while true
@@ -711,6 +727,9 @@ function startPeerModelWatcher!(; interval::Real = 10.0)
     PEER_WATCH_STARTED[] = true
     startRemoteJoinRetry!()
     Threads.@spawn begin
+        while Threads.threadid() == 1
+            sleep(0.001)
+        end
         while true
             sleep(interval)
             try

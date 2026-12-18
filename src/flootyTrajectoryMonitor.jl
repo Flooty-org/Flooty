@@ -261,6 +261,9 @@ function trajectoryLoop(m::TrajectoryMonitor)
                 (copy(m.events), m.reason)
             end
             Threads.@spawn begin
+                while Threads.threadid() == 1
+                    sleep(0.001)
+                end
                 try
                     evaluateTrajectory!(m, snapshot, reason)
                 finally

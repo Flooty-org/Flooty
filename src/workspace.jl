@@ -174,7 +174,12 @@ _workspaceKey(x::AbstractString) = begin
     sess === nothing ? String(x) : _workspaceKey(sess)
 end
 _workspaceKey(x::FileTreeSession) = _sessionWorkspaceKey(x, x.parent === nothing ? x.id : String(x.parent))
-_workspaceKey(x::ReplSession) = _sessionWorkspaceKey(x, FlootyPTYLayer.sessionIdFor(x))
+function _workspaceKey(x::ReplSession)
+    tid = FlootyPTYLayer.sessionIdFor(x)
+    ts = isempty(tid) ? nothing : sessionForId(tid)
+    ts isa TerminalSession && return _workspaceKey(ts)
+    return _sessionWorkspaceKey(x, tid)
+end
 _workspaceKey(x::ChatSession) = _sessionWorkspaceKey(x, x.id)
 _workspaceKey(x::FlootyEditor.EditorSession) = _sessionWorkspaceKey(x, x.parent === nothing ? x.id : String(x.parent))
 _workspaceKey(x::TerminalSession) = _sessionWorkspaceKey(x, x.id)
@@ -804,10 +809,11 @@ function _sessionKeyForRepl(sess)
 end
 
 function updateTerminalWorkspaceRoot!(sess, path::AbstractString)
-    key = _sessionKeyForRepl(sess)
+    tid = FlootyPTYLayer.sessionIdFor(sess)
+    ts = isempty(tid) ? nothing : sessionForId(tid)
+    key = ts isa TerminalSession ? _workspaceKey(ts) : _sessionKeyForRepl(sess)
     isempty(key) && return nothing
     try detectRemoteTerminal!(sess) catch err; @debug "remote terminal detection failed" exception = err end
-    ts = sessionForId(key)
     transport = terminal_transport(ts)
     if transport isa SSHTerminalTransport
         _validRemoteWorkspacePath(String(path)) || return _workspaceRoot(key)

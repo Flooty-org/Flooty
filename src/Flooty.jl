@@ -118,6 +118,19 @@ function __init__()
                 # that surface, now keyed by the terminal id.
                 migrateChatMonitor!(root.id,
                     FlootyPTYLayer.sessionIdFor(sess); note_key = sess)
+            elseif pid !== nothing || compoundOf(sess) !== nothing
+                # Later sibling in the same compound: seed the DRIVER chat's
+                # thread so the shared chat facet doesn't blank out on launch.
+                comp = compoundOf(sess)
+                drv = comp === nothing ? nothing : driverSession(comp)
+                if drv isa ChatSession &&
+                   String(drv.id) != String(FlootyPTYLayer.sessionIdFor(sess))
+                    try
+                        seedChatThreadInto!(sess, drv)
+                    catch err
+                        @debug "driver thread seed failed" exception = err
+                    end
+                end
             end
             # SSH terminals: register the remote as an Ollama provider so the
             # picker can list models over `ssh user@host ollama list`. Also

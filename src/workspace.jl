@@ -139,6 +139,20 @@ const WORKSPACE_REQUESTS_LOCK = ReentrantLock()
 const WORKSPACE_DECISIONS = Dict{Tuple{UUID,Symbol},Symbol}()
 const WORKSPACE_DECISIONS_LOCK = ReentrantLock()
 
+# Compound-shared workspace: every session in a compound resolves to the
+# compound's workspace (key = compound id), so folder grants made by any
+# sibling are visible to all. Without a compound, legacy per-session keys
+# apply (with root-chat fallback below).
+function _compoundWorkspaceKey(x)
+    comp = try compoundOf(x) catch; nothing end
+    return comp === nothing ? nothing : String(comp.id)
+end
+
+function _sessionWorkspaceKey(x, legacy::AbstractString)
+    ck = _compoundWorkspaceKey(x)
+    return _with_workspace_fallback(ck === nothing ? String(legacy) : ck)
+end
+
 function _with_workspace_fallback(key::AbstractString)
     ws = try ensureWorkspace!(key) catch; nothing end
     ws === nothing || !isempty(ws.folder_order) && return key
@@ -155,15 +169,15 @@ _workspaceKey(x::AbstractString) = begin
     sess = sessionForId(String(x))
     sess === nothing ? String(x) : _workspaceKey(sess)
 end
-_workspaceKey(x::FileTreeSession) = _with_workspace_fallback(x.parent === nothing ? x.id : String(x.parent))
-_workspaceKey(x::ReplSession) = _with_workspace_fallback(FlootyPTYLayer.sessionIdFor(x))
-_workspaceKey(x::ChatSession) = _with_workspace_fallback(x.id)
-_workspaceKey(x::FlootyEditor.EditorSession) = _with_workspace_fallback(x.parent === nothing ? x.id : String(x.parent))
-_workspaceKey(x::TerminalSession) = _with_workspace_fallback(x.id)
-_workspaceKey(x::TypstSession) = _with_workspace_fallback(x.id)
-_workspaceKey(x::BrowserSession) = _with_workspace_fallback(x.parent === nothing ? x.id : String(x.parent))
-_workspaceKey(x::PDFSession) = _with_workspace_fallback(x.parent === nothing ? x.id : String(x.parent))
-_workspaceKey(x) = _with_workspace_fallback(isdefined(x, :id) ? String(getfield(x, :id)) : string(x))
+_workspaceKey(x::FileTreeSession) = _sessionWorkspaceKey(x, x.parent === nothing ? x.id : String(x.parent))
+_workspaceKey(x::ReplSession) = _sessionWorkspaceKey(x, FlootyPTYLayer.sessionIdFor(x))
+_workspaceKey(x::ChatSession) = _sessionWorkspaceKey(x, x.id)
+_workspaceKey(x::FlootyEditor.EditorSession) = _sessionWorkspaceKey(x, x.parent === nothing ? x.id : String(x.parent))
+_workspaceKey(x::TerminalSession) = _sessionWorkspaceKey(x, x.id)
+_workspaceKey(x::TypstSession) = _sessionWorkspaceKey(x, x.id)
+_workspaceKey(x::BrowserSession) = _sessionWorkspaceKey(x, x.parent === nothing ? x.id : String(x.parent))
+_workspaceKey(x::PDFSession) = _sessionWorkspaceKey(x, x.parent === nothing ? x.id : String(x.parent))
+_workspaceKey(x) = _sessionWorkspaceKey(x, isdefined(x, :id) ? String(getfield(x, :id)) : string(x))
 
 function ensureWorkspace!(key::AbstractString)::Workspace
     lock(WORKSPACE_STATE_LOCK) do

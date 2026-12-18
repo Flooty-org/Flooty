@@ -465,6 +465,24 @@ function ensureTopCompound!()
     catch
         try chat.parent = c.id catch end
     end
+    # Merge folders granted under the root chat's legacy per-session key
+    # into the compound workspace so pre-compound grants carry over.
+    try
+        oldWs = ensureWorkspace!(String(chat.id))
+        compWs = ensureWorkspace!(String(c.id))
+        for fid in oldWs.folder_order
+            of = get(oldWs.folders, fid, nothing)
+            of === nothing && continue
+            nf = FlootyWorkspaces.add_pending_folder_to_workspace!(compWs, String(of.path);
+                name = folderDisplayName(String(of.path)), added_by = WORKSPACE_OWNER_ID[],
+                recursive = true, readonly = Bool(of.readonly),
+                permissions = copy(of.permissions))
+            prov = workspaceProviderFor(of)
+            providerKind(prov) === :ssh && registerWorkspaceProvider!(nf.id, prov)
+        end
+    catch err
+        @debug "compound workspace merge failed" exception = err
+    end
     registerSession!(WorkspaceSession(parent = c.id))
     TOP_COMPOUND[] = c
     return c

@@ -588,9 +588,9 @@ function chatSessionTurn!(wv, text::AbstractString, tab::AbstractString = "",
     return chatOnlyTurn!(wv, text, tab, pdf_selection)
 end
 
-"Copy the ROOT chat session's transcript into `sess` (its first terminal)."
-function seedChatThreadInto!(sess)
-    chat = rootChatSession()
+"Copy the driver chat session's transcript into `sess` (default: root chat)."
+function seedChatThreadInto!(sess, from = nothing)
+    chat = from === nothing ? rootChatSession() : from
     chat === nothing && return false
     msgs = FlootyAbstract.get_messages(conversationOf(chat))
     isempty(msgs) && return false

@@ -19,6 +19,42 @@ function register_chat_ui_bindings!(bridge, ui)
         JSON.json(UiResult())
     end)
 
+    _web_bind_async!(bridge, "flootyCloseSession", function (args)
+        payload = _workspace_ui_args(args)
+        sid = _workspace_ui_str(payload, :session_id, _workspace_ui_str(payload, "session_id"))
+        isempty(sid) && return JSON.json(UiResult(false, "missing session_id"))
+        sess = sessionForId(sid)
+        if sess === nothing
+            # Page-side editor sessions may be known only to FlootyEditor.
+            try
+                ed = FlootyEditor.editor_session(sid)
+                ed !== nothing && FlootyEditor.close_editor!(ed)
+            catch
+            end
+            return JSON.json(UiResult(true))
+        end
+        closed = String[]
+        collectSessionSubtreeIds!(sess, closed)
+        Threads.@spawn begin
+            try
+                closeSessionSubtree!(sess, String[])
+            catch err
+                @debug "flootyCloseSession teardown failed" exception = err
+            end
+        end
+        for cid in closed
+            try
+                FlootyPTYLayer.Webviews.dispatch(ui.wv) do
+                    FlootyPTYLayer.Webviews.eval!(ui.wv,
+                        "if (typeof removeSessionTab === 'function') removeSessionTab(" *
+                        JSON.json(cid) * ");")
+                end
+            catch
+            end
+        end
+        JSON.json((success = true, closed = closed))
+    end)
+
     _web_bind_async!(bridge, "flootyCloseChat", function (args)
         payload = _workspace_ui_args(args)
         sid = _workspace_ui_str(payload, :session_id, _workspace_ui_str(payload, "session_id"))

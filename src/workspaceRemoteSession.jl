@@ -598,6 +598,9 @@ function registerRemoteWorkspaceSession!(sess; key::AbstractString = _workspaceK
     ensureRemoteCore!(remote)
     home = remoteSessionHome(remote)
     home === nothing && return nothing
+    rel = try String(getproperty(sess, :relation)) catch; "" end
+    # CHILD sessions never alter the shared compound workspace root/folders.
+    rel == "child" && return nothing
     root = _workspaceRoot(key)
     if root !== nothing
         # A sibling SSH terminal shares the compound workspace: keep the

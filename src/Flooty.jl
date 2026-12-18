@@ -85,15 +85,19 @@ function __init__()
     # EVERY new terminal gets its own ambient monitor + standing agent —
     # including plain "+ New Terminal" tabs spawned from the PAGE (the UI
     # layer fires this hook for every session-backed terminal it creates).
-    FlootyPTYLayer.addSessionTerminalHook!() do sess, parent_id, kind, remote
+    FlootyPTYLayer.addSessionTerminalHook!() do sess, parent_id, kind, remote, relation
         try
             # The REQUESTING session is the parent (the root chat when the
             # page's plain "new terminal" asked); the tree is what traces/
-            # steering use. A session the page launched WITHOUT a parent is a
-            # ROOT of its own — the app boots with the chat session as the
-            # default root, and Ctrl+Shift+R adds sibling roots.
+            # steering use. Explicit SIBLING/CHILD relations are preserved
+            # (same-parent peer vs nested child) and never conflated.
             root = ensureRootChatSession!()
-            pid = if !isempty(parent_id)
+            rel = String(relation)
+            pid = if rel == "child"
+                isempty(parent_id) ? String(root.id) : String(parent_id)
+            elseif rel == "sibling"
+                isempty(parent_id) ? nothing : String(parent_id)
+            elseif !isempty(parent_id)
                 String(parent_id)
             elseif mainSessionsEnabled()
                 # Main-session mode: every parentless terminal is a top-level
@@ -106,7 +110,8 @@ function __init__()
             end
             remote = String(remote)
             registerTerminalSession!(sess; parent_id = pid,
-                                    kind = :terminal, remote = remote)
+                                    kind = :terminal, remote = remote,
+                                    relation = rel)
             # The FIRST terminal adopts the chat-only conversation, so its agent
             # continues from what the user already discussed. Later terminals
             # start clean: a copied main chat made a new pane resume an earlier

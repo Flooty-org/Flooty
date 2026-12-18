@@ -40,6 +40,7 @@ Base.@kwdef mutable struct TerminalSession <: AbstractSession
     id::String
     kind::Symbol = :terminal          # terminal transport; remote != "" means SSH
     remote::String = ""               # ssh target (user@host)
+    relation::String = ""             # "sibling" | "child" ("" legacy)
     parent::Union{Nothing,String} = nothing
     children::Vector{String} = String[]
     repl::Union{Nothing,ReplSession} = nothing
@@ -184,7 +185,8 @@ end
 "Register the TERMINAL session behind `repl` (id = its terminal id), linked to `parent_id`."
 function registerTerminalSession!(repl; parent_id::Union{Nothing,AbstractString} = nothing,
                                  kind::Symbol = :terminal,
-                                 remote::AbstractString = "")
+                                 remote::AbstractString = "",
+                                 relation::AbstractString = "")
     id = FlootyPTYLayer.sessionIdFor(repl)
     isempty(id) && return nothing
     return lock(SESSIONS_LOCK) do
@@ -195,16 +197,30 @@ function registerTerminalSession!(repl; parent_id::Union{Nothing,AbstractString}
                 Threads.@spawn try registerRemoteWorkspaceSession!(held; force_root = true) catch err; @debug "remote workspace registration failed" exception = err end
             return held
         end
-        parent = parent_id === nothing || isempty(parent_id) ? nothing : String(parent_id)
-        # First launch from empty: the top compound exists from the first
-        # terminal onward; parentless and root-adopting terminals alike
-        # parent under it (thread adoption keys off the hook's pid, above).
+        given = parent_id === nothing || isempty(parent_id) ? nothing : String(parent_id)
+        rel = String(relation)
         comp = ensureTopCompound!()
-        if parent === nothing || parent == comp.driver_session_id
-            parent = String(comp.id)
+        # SIBLING vs CHILD are different edges:
+        #  * sibling = same parent as the asking node; a parentless/root
+        #    sibling lives directly under the compound (never nested as child)
+        #  * child = nested under the asking session; keep the driver chat as
+        #    its parent too (do NOT remap it to a compound sibling)
+        #  * legacy (no relation): parentless/root-adopting terminals parent
+        #    under the top compound.
+        parent = if rel == "child"
+            given === nothing ? String(comp.driver_session_id) : given
+        elseif rel == "sibling"
+            given === nothing ? String(comp.id) : given
+        else
+            p0 = given
+            if p0 === nothing || p0 == comp.driver_session_id
+                p0 = String(comp.id)
+            end
+            p0
         end
         ts = TerminalSession(id = id, parent = parent, repl = repl,
-                             kind = :terminal, remote = String(remote))
+                             kind = :terminal, remote = String(remote),
+                             relation = rel)
         SESSIONS[id] = ts
         _registerGraphSession!(ts)
         if parent !== nothing && haskey(SESSIONS, parent)

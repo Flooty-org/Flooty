@@ -41,6 +41,12 @@ function _web_bind_async!(bridge, name::AbstractString, f::Function)
     try
         FlootyAbstract.web_bind_raw!(bridge, String(name)) do seq, args
             Threads.@spawn begin
+                # Never run binding work (filesystem/SSH/remote bridge waits)
+                # on Julia's main/UI thread, even if the scheduler lands the
+                # spawned task there.
+                while Threads.threadid() == 1
+                    sleep(0.001)
+                end
                 local s::String
                 local ok = true
                 try

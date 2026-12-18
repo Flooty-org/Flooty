@@ -743,20 +743,22 @@ function ensureDefaultWorkspace!(sess)
         key = _workspaceKey(sess)
         cwd = sess.repl !== nothing && !isempty(sess.repl.cwd) ? sess.repl.cwd : pwd()
         clean = try abspath(expanduser(String(cwd))) catch; String(cwd) end
+        rel = try String(getproperty(sess, :relation)) catch; "" end
         root = _workspaceRoot(key)
         if root === nothing
-            _setWorkspaceRoot!(key, clean; pinned = false)
+            rel == "child" || _setWorkspaceRoot!(key, clean; pinned = false)
         elseif !_sameWorkspacePath(root.path, clean) && isdir(clean)
-            # Sibling terminals SHARE the compound workspace. A terminal that
-            # joins a workspace already rooted by a peer (or pinned root) must
-            # NOT steal/replace that root (which removed the peer's folder):
-            # add its own root folder alongside it instead.
+            # SIBLING vs CHILD: a SIBLING terminal shares the compound
+            # workspace and contributes its root folder alongside the
+            # existing/pinned root (never stealing it). A CHILD session
+            # keeps the shared workspace untouched.
             peer = lock(SESSIONS_LOCK) do
                 any(s for s in values(SESSIONS)
                     if s !== sess && s isa TerminalSession && s.parent == sess.parent)
             end
-            if root.pinned || peer
-                ws2 = ensureWorkspace!(key)
+            if rel == "child"
+                # nested child: no shared root/folder mutation
+            elseif rel == "sibling" || root.pinned || peer
                 folder = nothing
                 try
                     folder = addWorkspaceFolder!(key, clean; name = folderDisplayName(clean))

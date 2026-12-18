@@ -354,7 +354,8 @@ function launchChatTerminal!(task::AbstractString = "";
                                               relation = String(relation))
     # Adoption does not fire the creation hook; the hook is what attaches the
     # monitor + standing agent and seeds THIS conversation into the session.
-    FlootyPTYLayer.runSessionTerminalHooks!(sess; parent_id = pid)
+    FlootyPTYLayer.runSessionTerminalHooks!(sess; parent_id = pid,
+                                             relation = String(relation))
     text = strip(String(task))
     isempty(text) || pushAssistPrompt!(sess, text)
     return (sess = sess, id = id)

@@ -36,6 +36,9 @@ function register_chat_ui_bindings!(bridge, ui)
         closed = String[]
         collectSessionSubtreeIds!(sess, closed)
         Threads.@spawn begin
+            while Threads.threadid() == 1
+                sleep(0.001)
+            end
             try
                 closeSessionSubtree!(sess, String[])
             catch err

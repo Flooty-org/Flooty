@@ -742,11 +742,37 @@ function ensureDefaultWorkspace!(sess)
     if sess isa TerminalSession && isempty(strip(sess.remote))
         key = _workspaceKey(sess)
         cwd = sess.repl !== nothing && !isempty(sess.repl.cwd) ? sess.repl.cwd : pwd()
+        clean = try abspath(expanduser(String(cwd))) catch; String(cwd) end
         root = _workspaceRoot(key)
         if root === nothing
-            _setWorkspaceRoot!(key, cwd; pinned = false)
-        elseif !root.pinned && normpath(root.path) != normpath(abspath(cwd))
-            _setWorkspaceRoot!(key, cwd; pinned = false)
+            _setWorkspaceRoot!(key, clean; pinned = false)
+        elseif !_sameWorkspacePath(root.path, clean) && isdir(clean)
+            # Sibling terminals SHARE the compound workspace. A terminal that
+            # joins a workspace already rooted by a peer (or pinned root) must
+            # NOT steal/replace that root (which removed the peer's folder):
+            # add its own root folder alongside it instead.
+            peer = lock(SESSIONS_LOCK) do
+                any(s for s in values(SESSIONS)
+                    if s !== sess && s isa TerminalSession && s.parent == sess.parent)
+            end
+            if root.pinned || peer
+                ws2 = ensureWorkspace!(key)
+                folder = nothing
+                try
+                    folder = addWorkspaceFolder!(key, clean; name = folderDisplayName(clean))
+                catch err
+                    @debug "sibling terminal workspace folder add failed" path = clean exception = err
+                end
+                if folder !== nothing
+                    try
+                        workspace_file_change!(key, string(folder.id), folder.path, "permission_change")
+                    catch err
+                        @debug "sibling terminal workspace notify failed" exception = err
+                    end
+                end
+            else
+                _setWorkspaceRoot!(key, clean; pinned = false)
+            end
         end
     end
     return ws

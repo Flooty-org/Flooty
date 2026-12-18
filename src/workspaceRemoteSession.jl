@@ -97,6 +97,11 @@ end
 function _remoteTreeForFolder(folder, root::AbstractString = folder.path)
     provider = workspaceProviderFor(folder)
     ok, entries = remoteWorkspaceList(provider, folder.path; maxDepth = 1, path = root)
+    # A local directory that was mis-registered as remote (e.g. stale
+    # detection): fall back to the local tree instead of returning empty.
+    if !ok && isdir(String(folder.path))
+        return _workspaceTreeForFolder(folder)
+    end
     children = ok ? [_remoteTreeChild(e.path, e.dir, folder.path) for e in entries] : NamedTuple[]
     return (folder_id = string(folder.id), name = folder.name, path = folder.path,
             children = children, permissions = [String(p) for p in folder.permissions],
@@ -131,6 +136,9 @@ function workspaceFilesUIRemote(session_id::AbstractString = "", folder_id::Abst
                                      notify_key = key, notify_folder = string(remoteFolder.id)) do
                 ok, entries = remoteWorkspaceList(provider, remoteFolder.path; maxDepth = 1,
                                                   path = String(folder_id))
+                if !ok && isdir(String(folder_id))
+                    return [_workspaceTreeForPath(remoteFolder, String(folder_id))]
+                end
                 children = ok ? [_remoteTreeChild(e.path, e.dir, remoteFolder.path) for e in entries] : NamedTuple[]
                 [(folder_id = String(folder_id), name = basename(String(folder_id)),
                   path = String(folder_id), children = children,
@@ -413,30 +421,49 @@ function detectRemoteCdInput!(session_id::AbstractString, bytes::Vector{UInt8})
     return nothing
 end
 
+function _ssh_target_from_argv(cmd::AbstractString)::String
+    tokens = split(String(cmd))
+    isempty(tokens) && return ""
+    idx = findfirst(t -> basename(strip(String(t))) == "ssh", tokens)
+    idx === nothing && return ""
+    i = idx + 1
+    while i <= length(tokens)
+        tok = strip(String(tokens[i]), ['\'', '"', '[', ']', '(', ')', ',', ';'])
+        if startswith(tok, "-")
+            i += tok in ("-p", "-i", "-o", "-F", "-b", "-c", "-D", "-L", "-R", "-w", "-e") ? 2 : 1
+            continue
+        end
+        isempty(tok) && (i += 1; continue)
+        return tok
+    end
+    return ""
+end
+
 function _ssh_target_from_tail(tail::AbstractString)::String
     for rawLine in reverse(split(String(tail), '\n'))
-        line = replace(rawLine, r"\x1b\[[0-9;?]*[A-Za-z]" => "", "\b" => "", "\a" => "", "\r" => "")
-        tokens = split(line)
-        idx = findlast(==("ssh"), tokens)
-        idx === nothing && continue
-        i = idx + 1
-        while i <= length(tokens)
-            tok = strip(String(tokens[i]), ['\'', '"', '[', ']', '(', ')', ',', ';'])
-            if startswith(tok, "-")
-                i += tok in ("-p", "-i", "-o", "-F", "-b", "-c", "-D", "-L", "-R", "-w", "-e") ? 2 : 1
-                continue
-            end
-            isempty(tok) && (i += 1; continue)
-            return tok
-        end
+        target = _ssh_target_from_line(rawLine)
+        isempty(target) || return target
     end
     return ""
 end
 
 function _ssh_target_from_line(line::AbstractString)::String
     clean = replace(String(line), r"\x1b\[[0-9;?]*[A-Za-z]" => "", "\b" => "", "\a" => "", "\r" => "")
-    m = match(r"\bssh\s*(?:[A-Za-z0-9_.-]+@)?((?:\d+\.){3}\d+|[A-Za-z0-9_-]*[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+)", clean)
-    m === nothing ? "" : String(m.captures[1])
+    # Require an `ssh <target>` invocation whose target looks like an address
+    # (user@host or a dotted/IP host). A bare "ssh" token in build logs or help
+    # text must NOT misclassify a local terminal as remote (which routed its
+    # workspace folder through an unreachable remote provider and broke tree
+    # expansion).
+    m = match(r"\bssh\s+(?:-[^\s]+\s+(?:\S+\s+)*)?((?:[A-Za-z0-9_.-]+@)?[A-Za-z0-9_.-]+)", clean)
+    m === nothing && return ""
+    target = String(m.captures[1])
+    if occursin('@', target)
+        host = last(split(target, '@'))
+        isempty(host) && return ""
+        return target
+    end
+    occursin('.', target) || return ""
+    return target
 end
 
 function _ssh_target_from_process(pid::Integer)::String
@@ -446,7 +473,7 @@ function _ssh_target_from_process(pid::Integer)::String
     catch
         return ""
     end
-    _ssh_target_from_tail(out)
+    _ssh_target_from_argv(out)
 end
 
 function detectSshCommandInput!(session_id::AbstractString, bytes::Vector{UInt8})
@@ -572,6 +599,28 @@ function registerRemoteWorkspaceSession!(sess; key::AbstractString = _workspaceK
     home = remoteSessionHome(remote)
     home === nothing && return nothing
     root = _workspaceRoot(key)
+    if root !== nothing
+        # A sibling SSH terminal shares the compound workspace: keep the
+        # existing root (pinned or owned by a local peer) and ADD the remote
+        # home as a folder instead of stealing/removing the root folder.
+        ws0 = ensureWorkspace!(key)
+        rf = get(ws0.folders, tryparse(UUID, root.folder_id), nothing)
+        rootLocal = rf === nothing || !(workspaceProviderFor(rf) isa RemoteSSHWorkspaceProvider)
+        if rootLocal || root.pinned
+            provider = _remoteProviderFor(sess, String(home); remote_override = remote)
+            folder = nothing
+            try
+                folder = addWorkspaceFolder!(key, String(home); provider = provider,
+                                             name = basename(String(home)))
+            catch err
+                @debug "sibling ssh workspace folder add failed" remote = remote exception = err
+            end
+            if folder !== nothing
+                try; workspace_file_change!(key, string(folder.id), String(home), "permission_change"); catch; end
+            end
+            return nothing
+        end
+    end
     if force_root && root !== nothing && root.pinned
         _setWorkspaceRoot!(key, root.path; pinned = false)
         root = _workspaceRoot(key)
